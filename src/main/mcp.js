@@ -484,7 +484,7 @@ async function callTool(fullName, args, signal, ctx = null) {
   return formatResult(r);
 }
 
-module.exports = { google, readConfig, writeConfig, startAll, stopAll, status, toolDefs, callTool, configPath, list, saveServer, removeServer, signIn, signOut, cancelSignIn: (name) => (isBuiltin(name) ? google.cancel() : mcpauth.cancel(name)), setDisabled, setToolEnabled, setToolPolicy, policyOf, isReadOnly, restartServer, testServer, importJson, parseImport, validate, warmShellPath, fullPath };
+module.exports = { splitName, google, readConfig, writeConfig, startAll, stopAll, status, toolDefs, callTool, configPath, list, saveServer, removeServer, signIn, signOut, cancelSignIn: (name) => (isBuiltin(name) ? google.cancel() : mcpauth.cancel(name)), setDisabled, setToolEnabled, setToolPolicy, policyOf, isReadOnly, restartServer, testServer, importJson, parseImport, validate, warmShellPath, fullPath };
 
 // ---- What a server says about itself, and its resources ----
 // A server's `instructions` (from initialize) is guidance it wrote for the model. It is third-party text, so it goes into the prompt labelled,
