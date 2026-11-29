@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const store = require('./store');
 const mcpauth = require('./mcpauth');
+const modern = require('./mcp-modern');
 const google = require('./google');
 
 const configPath = () => path.join(store.root(), 'mcp_config.json');
@@ -86,7 +87,7 @@ function startStdio(entry, def) {
         if (msg.method) { onServerMessage(entry, msg); continue; } // a request or notification FROM the server
         if (msg.id != null && entry.pending.has(msg.id)) {
           const p = entry.pending.get(msg.id); entry.pending.delete(msg.id);
-          msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result);
+          msg.error ? p.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code, data: msg.error.data })) : p.resolve(msg.result);
         }
       } catch {}
     }
@@ -95,45 +96,79 @@ function startStdio(entry, def) {
 }
 
 // Streamable HTTP: POST each JSON-RPC message; the reply is JSON or an SSE stream containing the response.
-async function httpSend(entry, msg, timeout, retried = false, signal = null) {
+const clientInfo = () => ({ name: 'GrizzyCode', version: require('electron').app?.getVersion?.() || '0' });
+async function httpHeaders(entry, msg) {
   const def = entry.def;
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(def.headers || {}) };
   const own = Object.keys(def.headers || {}).some((k) => k.toLowerCase() === 'authorization'); // a header the user typed wins over OAuth
   if (!own) { const b = await mcpauth.bearer(entry.name, def); if (b) headers.authorization = b; }
-  if (entry.sessionId) headers['mcp-session-id'] = entry.sessionId;
-  if (entry.initialized) headers['mcp-protocol-version'] = entry.protocol || PROTOCOL;
+  if (entry.modern) Object.assign(headers, modern.requestHeaders(msg, (entry.tools || []).find((t) => t.name === msg.params?.name)));
+  else { if (entry.sessionId) headers['mcp-session-id'] = entry.sessionId; if (entry.initialized) headers['mcp-protocol-version'] = entry.protocol || PROTOCOL; }
+  return { headers, own };
+}
+// A failed HTTP reply as an Error that carries what a caller needs to decide: the status, and the JSON-RPC error if the body had one.
+async function httpError(res, own) {
+  const t = await res.text().catch(() => ''); let j; try { j = JSON.parse(t); } catch {}
+  const e = new Error(j?.error?.message || (res.status === 401 || res.status === 403 ? `Not authorized (HTTP ${res.status}). Check the headers.` : `HTTP ${res.status} ${t.slice(0, 200)}`));
+  e.httpStatus = res.status; if (j?.error) { e.code = j.error.code; e.data = j.error.data; } return e;
+}
+async function httpSend(entry, msg, timeout, retried = false, signal = null) {
+  const def = entry.def;
+  const { headers, own } = await httpHeaders(entry, msg);
   const sig = signal ? AbortSignal.any([AbortSignal.timeout(timeout), signal]) : AbortSignal.timeout(timeout);
   let res;
   try { res = await fetch(def.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: sig }); }
-  catch (e) { if (msg.id != null && sig.aborted && !retried) cancelRemote(entry, msg.id, signal?.aborted ? 'cancelled by the user' : 'timed out'); throw signal?.aborted ? new Error('Cancelled') : e; }
-  const sid = res.headers.get('mcp-session-id'); if (sid) entry.sessionId = sid;
+  catch (e) { if (msg.id != null && sig.aborted && !retried && !entry.modern) cancelRemote(entry, msg.id, signal?.aborted ? 'cancelled by the user' : 'timed out'); throw signal?.aborted ? new Error('Cancelled') : e; } // modern HTTP: closing the stream IS the cancellation
+  if (!entry.modern) { const sid = res.headers.get('mcp-session-id'); if (sid) entry.sessionId = sid; }
   if (msg.id == null) { if (!res.ok && res.status !== 202) throw new Error(`HTTP ${res.status}`); return null; }
   if (res.status === 401 && !own && !retried && mcpauth.signedIn(entry.name, def) && await mcpauth.refresh(entry.name)) return httpSend(entry, msg, timeout, true, signal); // the token went stale: refresh once and retry
   if (res.status === 401 && !own) { const e = new Error('Sign-in required'); e.authRequired = true; throw e; }
-  if (!res.ok) { const t = await res.text().catch(() => ''); throw new Error(res.status === 401 || res.status === 403 ? `Not authorized (HTTP ${res.status}). Check the headers.` : `HTTP ${res.status} ${t.slice(0, 200)}`); }
+  if (!res.ok) throw await httpError(res, own);
   let reply;
   if ((res.headers.get('content-type') || '').includes('text/event-stream')) {
     const dec = new TextDecoder(); let buf = '';
     for await (const chunk of res.body) {
       buf += dec.decode(chunk, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const raw = buf.slice(0, i); buf = buf.slice(i + 2);
-        const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
-        if (!data) continue;
-        try { const m = JSON.parse(data); if (m.id === msg.id) { reply = m; break; } } catch {}
-      }
+      const { events, rest } = modern.drainSse(buf); buf = rest;
+      for (const data of events) { try { const m = JSON.parse(data); if (m.id === msg.id && (m.result !== undefined || m.error)) { reply = m; break; } if (m.method) onStreamNotification(entry, m); } catch {} }
       if (reply) break;
     }
   } else reply = await res.json();
   if (!reply) throw new Error('No response from server');
-  if (reply.error) throw new Error(reply.error.message);
+  if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code, data: reply.error.data });
   return reply.result;
+}
+// Notifications that arrive on a request's own response stream (progress, log messages) or on a subscriptions/listen stream.
+function onStreamNotification(entry, m) {
+  if (m.method === 'notifications/progress') { const tok = m.params?.progressToken; for (const p of entry.pending.values()) if (p.token != null && p.token === tok) p.bump?.(); }
+  else if (m.method === 'notifications/tools/list_changed') refreshTools(entry);
+  else if (m.method === 'notifications/message') { try { require('./logger').append('mcp.log', `[${entry.name}] ${require('./logger').scrub(String(m.params?.data ?? '').slice(0, 500))}`); } catch {} }
+}
+// subscriptions/listen over HTTP: one long-lived POST whose response stream carries the change notifications we opted in to.
+// It ends when the server or network drops it; we reopen it a little later for as long as the connector runs.
+async function listenHttp(entry) {
+  entry.listenAbort = new AbortController();
+  for (let attempt = 0; entry.status === 'running' && !entry.listenAbort.signal.aborted && attempt < 20; attempt++) {
+    try {
+      const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo()) };
+      const { headers } = await httpHeaders(entry, msg);
+      const res = await fetch(entry.def.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: entry.listenAbort.signal });
+      if (!res.ok) return; // a server that does not offer the stream: nothing to keep trying
+      const dec = new TextDecoder(); let buf = '';
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true });
+        const { events, rest } = modern.drainSse(buf); buf = rest;
+        for (const data of events) { try { const m = JSON.parse(data); if (m.method) onStreamNotification(entry, m); } catch {} }
+      }
+    } catch { if (entry.listenAbort.signal.aborted) return; }
+    await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** attempt)));
+  }
 }
 
 // A request the caller gave up on (cancelled, or timed out) is cancelled at the server too, so it stops working on it.
-function cancelRemote(entry, requestId, reason) { notify(entry, 'notifications/cancelled', { requestId, reason }); }
+function cancelRemote(entry, requestId, reason) { if (entry.modern && entry.kind === 'http') return; notify(entry, 'notifications/cancelled', { requestId, reason }); }
 function rpc(entry, method, params, timeout = 30000, opts = {}) {
+  if (entry.modern) params = modern.withMeta(params, clientInfo()); // stateless: every request carries its version and capabilities
   if (entry.kind === 'http') return httpSend(entry, { jsonrpc: '2.0', id: entry.nextId++, method, params }, timeout, false, opts.signal);
   return new Promise((resolve, reject) => {
     const id = entry.nextId++; let t, done = false;
@@ -149,7 +184,7 @@ function rpc(entry, method, params, timeout = 30000, opts = {}) {
 }
 async function notify(entry, method, params) {
   const msg = { jsonrpc: '2.0', method, ...(params ? { params } : {}) };
-  if (entry.kind === 'http') return httpSend(entry, msg, 15000).catch(() => {});
+  if (entry.kind === 'http') { if (entry.modern) return; return httpSend(entry, msg, 15000).catch(() => {}); } // modern HTTP defines no client notifications
   try { entry.proc.stdin.write(JSON.stringify(msg) + '\n'); } catch {}
 }
 function reply(entry, id, body) { try { entry.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\n'); } catch {} }
@@ -158,6 +193,7 @@ function reply(entry, id, body) { try { entry.proc.stdin.write(JSON.stringify({ 
 function onServerMessage(entry, msg) {
   if (msg.id != null) { reply(entry, msg.id, msg.method === 'ping' ? { result: {} } : { error: { code: -32601, message: `${msg.method} is not supported by this client` } }); return; }
   if (msg.method === 'notifications/tools/list_changed') refreshTools(entry);
+  else if (msg.method === 'notifications/subscriptions/acknowledged') { /* the listen request is live */ }
   else if (msg.method === 'notifications/progress') { const tok = msg.params?.progressToken; for (const p of entry.pending.values()) if (p.token != null && p.token === tok) p.bump?.(); }
   else if (msg.method === 'notifications/message') { try { require('./logger').append('mcp.log', `[${entry.name}] ${require('./logger').scrub(String(msg.params?.data ?? '').slice(0, 500))}`); } catch {} }
 }
@@ -171,10 +207,45 @@ async function listAll(entry, method, key, opts = {}) {
   return out;
 }
 // A server changed its tools (list_changed, or a call named a tool we do not know): re-read the list.
-async function refreshTools(entry) { try { if (entry.status === 'running') entry.tools = await listAll(entry, 'tools/list', 'tools'); } catch {} }
+// Over modern HTTP a tool whose x-mcp-header annotations break the rules is dropped (and logged), not the whole list.
+function usableTools(entry, tools) {
+  if (!(entry.modern && entry.kind === 'http')) return tools;
+  return tools.filter((t) => { const r = modern.headerParams(t.inputSchema); if (r.error) { try { require('./logger').append('mcp.log', `[${entry.name}] ignoring tool ${t.name}: ${r.error}`); } catch {} return false; } return true; });
+}
+async function refreshTools(entry) { try { if (entry.status === 'running') entry.tools = usableTools(entry, await listAll(entry, 'tools/list', 'tools')); } catch {} }
 
 function makeEntry(name, def) {
   return { name, def, kind: def.builtin ? 'builtin' : def.url ? 'http' : 'stdio', tools: [], status: 'starting', error: null, stderr: '', pending: new Map(), nextId: 1, buf: '', sessionId: null, initialized: false };
+}
+// Which era does this server speak? Try the modern handshake-free probe first. A DiscoverResult, or a recognized modern error, means modern;
+// anything else (an unknown-method error, silence, a plain HTTP 4xx) means a legacy server that needs `initialize`.
+// Returns the DiscoverResult for a modern server, or null (entry.modern = false) for a legacy one.
+async function negotiate(entry) {
+  entry.modern = true;
+  const fallback = () => { entry.modern = false; return null; };
+  let d;
+  try { d = await rpc(entry, 'server/discover', {}, entry.kind === 'stdio' ? 6000 : 20000); }
+  catch (e) {
+    if (e.authRequired) throw e;
+    if (e.code === modern.ERR.UNSUPPORTED_VERSION && Array.isArray(e.data?.supported)) {
+      if (e.data.supported.some((v) => modern.LEGACY_VERSIONS.includes(v))) return fallback(); // a dual-era server that wants the older handshake
+      throw new Error(`This server only supports MCP versions ${e.data.supported.join(', ')}; GrizzyCode speaks ${modern.MODERN}.`);
+    }
+    if (modern.isModernError(e.code)) throw e;
+    if (entry.kind === 'http' && !(e.httpStatus && [400, 404, 405, 406, 415].includes(e.httpStatus))) throw e; // a network failure is not an era signal
+    return fallback();
+  }
+  if (!Array.isArray(d?.supportedVersions)) return fallback(); // not a DiscoverResult: a legacy server answering an unknown method
+  const versions = d.supportedVersions;
+  if (!versions.includes(modern.MODERN)) { if (versions.some((v) => modern.LEGACY_VERSIONS.includes(v))) return fallback(); throw new Error(`This server supports MCP versions ${versions.join(', ') || 'none we know'}; GrizzyCode speaks ${modern.MODERN}.`); }
+  return d;
+}
+// Ask for list-changed notifications. stdio: a request whose "response" never comes; its notifications arrive on the shared stdout.
+function openListen(entry) {
+  if (entry.kind === 'stdio') {
+    const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo()) };
+    try { entry.proc.stdin.write(JSON.stringify(msg) + '\n'); } catch {}
+  } else if (entry.kind === 'http') listenHttp(entry);
 }
 function startServer(name, def, { register = true } = {}) {
   const entry = makeEntry(name, def);
@@ -186,19 +257,27 @@ function startServer(name, def, { register = true } = {}) {
   }
   if (entry.kind === 'stdio' && !startStdio(entry, def)) { entry.ready = Promise.resolve(); return entry; }
   entry.ready = (async () => {
-    const init = await rpc(entry, 'initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'GrizzyCode', version: require('electron').app?.getVersion?.() || '0' } }, 20000);
-    entry.protocol = typeof init?.protocolVersion === 'string' ? init.protocolVersion : PROTOCOL; entry.hasPrompts = !!init?.capabilities?.prompts;
-    entry.instructions = typeof init?.instructions === 'string' ? init.instructions : ''; entry.hasResources = !!init?.capabilities?.resources; // the server's own guidance for the model; whether it serves resources
-    entry.initialized = true;
-    await notify(entry, 'notifications/initialized');
-    entry.tools = await listAll(entry, 'tools/list', 'tools');
+    const d = await negotiate(entry); // modern servers answer server/discover; anything else is a legacy server and gets the initialize handshake
+    if (d) {
+      entry.protocol = modern.MODERN; entry.hasPrompts = !!d.capabilities?.prompts; entry.hasResources = !!d.capabilities?.resources;
+      entry.instructions = typeof d.instructions === 'string' ? d.instructions : ''; entry.serverInfo = d._meta?.[modern.K.server]; entry.initialized = true;
+    } else {
+      const init = await rpc(entry, 'initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: clientInfo() }, 20000);
+      entry.protocol = typeof init?.protocolVersion === 'string' ? init.protocolVersion : PROTOCOL; entry.hasPrompts = !!init?.capabilities?.prompts;
+      entry.instructions = typeof init?.instructions === 'string' ? init.instructions : ''; entry.hasResources = !!init?.capabilities?.resources; // the server's own guidance for the model; whether it serves resources
+      entry.initialized = true;
+      await notify(entry, 'notifications/initialized');
+    }
+    entry.tools = usableTools(entry, await listAll(entry, 'tools/list', 'tools'));
     entry.status = 'running';
+    if (entry.modern) openListen(entry); // change notifications are opt-in on a subscriptions/listen stream
   })().catch((e) => { if (e.authRequired) entry.authRequired = true; if (entry.status !== 'error') { entry.status = 'error'; entry.error = e.message; } });
   return entry;
 }
 function stopEntry(e) {
   try { e.proc?.kill(); } catch {}
-  if (e.kind === 'http' && e.sessionId) fetch(e.def.url, { method: 'DELETE', headers: { 'mcp-session-id': e.sessionId, ...(e.def.headers || {}) }, signal: AbortSignal.timeout(3000) }).catch(() => {});
+  try { e.listenAbort?.abort(); } catch {}
+  if (e.kind === 'http' && !e.modern && e.sessionId) fetch(e.def.url, { method: 'DELETE', headers: { 'mcp-session-id': e.sessionId, ...(e.def.headers || {}) }, signal: AbortSignal.timeout(3000) }).catch(() => {});
 }
 
 async function startAll() {
@@ -354,7 +433,14 @@ async function callTool(fullName, args, signal) {
   const progressToken = 'p' + (e.nextId || 0);
   let r;
   try { r = await rpc(e, 'tools/call', { name: rest.join('__'), arguments: args, _meta: { progressToken } }, 120000, { signal, progressToken }); }
-  catch (err) { if (/unknown tool|not found|invalid params/i.test(err.message)) await refreshTools(e); throw err; }
+  catch (err) {
+    if (err.code === modern.ERR.HEADER_MISMATCH) { // the tool's schema (its x-mcp-header parameters) changed: re-read the tools and try once more
+      await refreshTools(e);
+      try { r = await rpc(e, 'tools/call', { name: rest.join('__'), arguments: args, _meta: { progressToken } }, 120000, { signal, progressToken }); return formatResult(r); } catch (err2) { throw err2; }
+    }
+    if (/unknown tool|not found|invalid params/i.test(err.message)) await refreshTools(e);
+    throw err;
+  }
   return formatResult(r);
 }
 

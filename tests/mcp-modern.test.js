@@ -1,0 +1,79 @@
+const Module = require('module'), _load = Module._load; // stand-in for Electron's app paths so the data folder is a temp dir
+Module._load = function (r, ...a) { return r === 'electron' ? { app: { getPath: () => require('os').tmpdir() + '/gc-test', getVersion: () => '9.9.9' } } : _load.call(this, r, ...a); };
+const test = require('node:test'); const assert = require('node:assert');
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const m = require('../src/main/mcp-modern'); const mcp = require('../src/main/mcp');
+
+test('header encoding, x-mcp-header rules, SSE draining', () => {
+  assert.strictEqual(m.encodeHeaderValue('us-west1'), 'us-west1');
+  assert.strictEqual(m.encodeHeaderValue('Hello, 世界'), '=?base64?SGVsbG8sIOS4lueVjA==?=');
+  assert.strictEqual(m.encodeHeaderValue(' padded '), '=?base64?IHBhZGRlZCA=?=');
+  assert.strictEqual(m.encodeHeaderValue('=?base64?literal?='), '=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=');
+  const ok = { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' }, q: { type: 'string' }, n: { type: 'object', properties: { deep: { type: 'integer', 'x-mcp-header': 'Deep' } } } } };
+  assert.deepStrictEqual(m.headerParams(ok).params.map((p) => p.header), ['Region', 'Deep']);
+  assert.ok(m.headerParams({ type: 'object', properties: { x: { type: 'number', 'x-mcp-header': 'X' } } }).error); // number is not allowed
+  assert.ok(m.headerParams({ type: 'object', properties: { a: { type: 'string', 'x-mcp-header': 'A' }, b: { type: 'string', 'x-mcp-header': 'a' } } }).error); // duplicates, case-insensitively
+  assert.ok(m.headerParams({ type: 'object', properties: { l: { type: 'array', items: { type: 'object', properties: { z: { type: 'string', 'x-mcp-header': 'Z' } } } } } }).error); // through items
+  const h = m.requestHeaders({ method: 'tools/call', params: { name: 'execute_sql', arguments: { region: 'us-west1', q: 'x' } } }, { inputSchema: ok });
+  assert.deepStrictEqual([h['mcp-method'], h['mcp-name'], h['mcp-param-region'], h['mcp-protocol-version']], ['tools/call', 'execute_sql', 'us-west1', '2026-07-28']);
+  const d = m.drainSse(': keep-alive\n\ndata: {"a":1}\n\ndata: {"b"'); assert.deepStrictEqual(d.events, ['{"a":1}']); assert.strictEqual(d.rest, 'data: {"b"');
+});
+
+const mock = path.join(__dirname, 'fixtures/mock-mcp.js');
+test('stdio: modern server is detected, requests carry _meta, list_changed and cancel work', async () => {
+  const log = path.join(os.tmpdir(), 'mock-modern-' + process.pid + '.log'); fs.rmSync(log + '.meta', { force: true });
+  const def = { command: process.execPath, args: [mock], env: { MOCK_LOG: log, MOCK_MODE: 'modern' } };
+  assert.ok((await mcp.saveServer({ name: 'modern1', def })).ok);
+  const entry = mcp.status().find((s) => s.name === 'modern1'); assert.strictEqual(entry.status, 'running');
+  assert.deepStrictEqual(entry.tools.slice(0, 4), ['one', 'slow', 'structured', 'two']);
+  const meta = fs.readFileSync(log + '.meta', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(meta[0].method, 'server/discover'); assert.ok(!meta.some((x) => x.method === 'initialize'));
+  assert.ok(meta.every((x) => JSON.stringify(x.caps) === '{}')); // no optional capabilities declared
+  await new Promise((r) => setTimeout(r, 400)); // the listen stream's tools/list_changed arrives and the tools are re-read
+  assert.ok(mcp.status().find((s) => s.name === 'modern1').tools.includes('late'));
+  const ac = new AbortController(); const p = mcp.callTool('mcp__modern1__slow', {}, ac.signal); setTimeout(() => ac.abort(), 150);
+  await assert.rejects(p, /Cancelled/); await new Promise((r) => setTimeout(r, 300));
+  assert.match(fs.readFileSync(log, 'utf8'), /^cancelled:/);
+  await mcp.removeServer('modern1');
+});
+
+test('stdio: a legacy server (unknown-method error on server/discover) falls back to initialize', async () => {
+  const log = path.join(os.tmpdir(), 'mock-legacy-' + process.pid + '.log');
+  assert.ok((await mcp.saveServer({ name: 'legacy1', def: { command: process.execPath, args: [mock], env: { MOCK_LOG: log } } })).ok);
+  assert.strictEqual(mcp.status().find((s) => s.name === 'legacy1').status, 'running');
+  await mcp.removeServer('legacy1');
+});
+
+function serve(handler) { return new Promise((res) => { const s = http.createServer(handler); s.listen(0, '127.0.0.1', () => res({ s, url: `http://127.0.0.1:${s.address().port}/mcp` })); }); }
+const body = (req) => new Promise((res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => res(JSON.parse(b || '{}'))); });
+
+test('http: modern server gets mirrored headers, no session; legacy server (400, no body) falls back', async () => {
+  const seen = [];
+  const modernSrv = await serve(async (req, res) => {
+    const msg = await body(req); seen.push({ h: req.headers, msg });
+    const reply = (result) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })); };
+    if (msg.method === 'server/discover') return reply({ resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {} } });
+    if (msg.method === 'subscriptions/listen') { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.write(': keep-alive\n\n'); }
+    if (msg.method === 'tools/list') return reply({ tools: [{ name: 'sql', inputSchema: { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } } }, { name: 'bad', inputSchema: { type: 'object', properties: { n: { type: 'number', 'x-mcp-header': 'N' } } } }] });
+    if (msg.method === 'tools/call') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: ' + JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: {} }) + '\n\n'); return res.end('data: ' + JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'ran ' + msg.params.arguments.region }] } }) + '\n\n'); }
+    reply({});
+  });
+  assert.ok((await mcp.saveServer({ name: 'h1', def: { url: modernSrv.url } })).ok);
+  const st = mcp.status().find((s) => s.name === 'h1'); assert.strictEqual(st.status, 'running'); assert.deepStrictEqual(st.tools, ['sql']); // the invalid x-mcp-header tool was dropped
+  assert.strictEqual(await mcp.callTool('mcp__h1__sql', { region: 'us-west1' }), 'ran us-west1');
+  const call = seen.find((x) => x.msg.method === 'tools/call');
+  assert.deepStrictEqual([call.h['mcp-method'], call.h['mcp-name'], call.h['mcp-param-region'], call.h['mcp-protocol-version']], ['tools/call', 'sql', 'us-west1', '2026-07-28']);
+  assert.strictEqual(call.msg.params._meta['io.modelcontextprotocol/protocolVersion'], '2026-07-28');
+  assert.ok(seen.every((x) => !x.h['mcp-session-id'] && x.msg.method !== 'initialize'));
+  await mcp.removeServer('h1'); modernSrv.s.closeAllConnections?.(); modernSrv.s.close();
+
+  const legacySrv = await serve(async (req, res) => {
+    const msg = await body(req);
+    if (msg.method === 'server/discover') { res.writeHead(400); return res.end(); }
+    res.setHeader('content-type', 'application/json'); res.setHeader('mcp-session-id', 'S1');
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: msg.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: {} } : { tools: [{ name: 'old', inputSchema: { type: 'object' } }] } }));
+  });
+  assert.ok((await mcp.saveServer({ name: 'h2', def: { url: legacySrv.url } })).ok);
+  assert.deepStrictEqual(mcp.status().find((s) => s.name === 'h2').tools, ['old']);
+  await mcp.removeServer('h2'); legacySrv.s.close(); mcp.stopAll();
+});
