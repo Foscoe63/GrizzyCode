@@ -8,7 +8,8 @@ const os = require('os');
 const path = require('path');
 const store = require('./store');
 const mcpauth = require('./mcpauth');
-const modern = require('./mcp-modern');
+const modern = require('./mcp-modern')
+const input = require('./mcp-input');
 const google = require('./google');
 
 const configPath = () => path.join(store.root(), 'mcp_config.json');
@@ -130,13 +131,17 @@ async function httpSend(entry, msg, timeout, retried = false, signal = null) {
     for await (const chunk of res.body) {
       buf += dec.decode(chunk, { stream: true });
       const { events, rest } = modern.drainSse(buf); buf = rest;
-      for (const data of events) { try { const m = JSON.parse(data); if (m.id === msg.id && (m.result !== undefined || m.error)) { reply = m; break; } if (m.method) onStreamNotification(entry, m); } catch {} }
+      for (const data of events) { try { const m = JSON.parse(data); if (m.id === msg.id && (m.result !== undefined || m.error)) { reply = m; break; } if (m.method && m.id != null) answerServerRequest(entry, m, (body) => postReply(entry, m.id, body)); else if (m.method) onStreamNotification(entry, m); } catch {} }
       if (reply) break;
     }
   } else reply = await res.json();
   if (!reply) throw new Error('No response from server');
   if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code, data: reply.error.data });
   return reply.result;
+}
+// Our answer to a request the server made on a response stream: a separate POST carrying the JSON-RPC response (legacy HTTP only).
+async function postReply(entry, id, body) {
+  try { const msg = { jsonrpc: '2.0', id, ...body }; const { headers } = await httpHeaders(entry, { method: 'reply' }); await fetch(entry.def.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: AbortSignal.timeout(15000) }); } catch {}
 }
 // Notifications that arrive on a request's own response stream (progress, log messages) or on a subscriptions/listen stream.
 function onStreamNotification(entry, m) {
@@ -150,7 +155,7 @@ async function listenHttp(entry) {
   entry.listenAbort = new AbortController();
   for (let attempt = 0; entry.status === 'running' && !entry.listenAbort.signal.aborted && attempt < 20; attempt++) {
     try {
-      const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo()) };
+      const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo(), input.capabilities()) };
       const { headers } = await httpHeaders(entry, msg);
       const res = await fetch(entry.def.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: entry.listenAbort.signal });
       if (!res.ok) return; // a server that does not offer the stream: nothing to keep trying
@@ -168,7 +173,7 @@ async function listenHttp(entry) {
 // A request the caller gave up on (cancelled, or timed out) is cancelled at the server too, so it stops working on it.
 function cancelRemote(entry, requestId, reason) { if (entry.modern && entry.kind === 'http') return; notify(entry, 'notifications/cancelled', { requestId, reason }); }
 function rpc(entry, method, params, timeout = 30000, opts = {}) {
-  if (entry.modern) params = modern.withMeta(params, clientInfo()); // stateless: every request carries its version and capabilities
+  if (entry.modern) params = modern.withMeta(params, clientInfo(), input.capabilities()); // stateless: every request carries its version and capabilities
   if (entry.kind === 'http') return httpSend(entry, { jsonrpc: '2.0', id: entry.nextId++, method, params }, timeout, false, opts.signal);
   return new Promise((resolve, reject) => {
     const id = entry.nextId++; let t, done = false;
@@ -191,11 +196,16 @@ function reply(entry, id, body) { try { entry.proc.stdin.write(JSON.stringify({ 
 // Requests and notifications a server sends us over stdio. We declare no client capabilities (no sampling, roots or elicitation), so the
 // only requests that should arrive are ping; anything else is answered "method not found" instead of leaving the server waiting.
 function onServerMessage(entry, msg) {
+  if (msg.id != null && (msg.method === 'elicitation/create' || msg.method === 'sampling/createMessage')) { answerServerRequest(entry, msg, (body) => reply(entry, msg.id, body)); return; }
   if (msg.id != null) { reply(entry, msg.id, msg.method === 'ping' ? { result: {} } : { error: { code: -32601, message: `${msg.method} is not supported by this client` } }); return; }
   if (msg.method === 'notifications/tools/list_changed') refreshTools(entry);
   else if (msg.method === 'notifications/subscriptions/acknowledged') { /* the listen request is live */ }
   else if (msg.method === 'notifications/progress') { const tok = msg.params?.progressToken; for (const p of entry.pending.values()) if (p.token != null && p.token === tok) p.bump?.(); }
   else if (msg.method === 'notifications/message') { try { require('./logger').append('mcp.log', `[${entry.name}] ${require('./logger').scrub(String(msg.params?.data ?? '').slice(0, 500))}`); } catch {} }
+}
+// A request from the server in the middle of a call (legacy protocol): the person or the model answers it, then we reply on the same connection.
+function answerServerRequest(entry, msg, send) {
+  input.respond(entry, msg.method, msg.params, entry.ctx).then((result) => send({ result }), (err) => send({ error: { code: err.code || -32603, message: err.message } }));
 }
 // Every page of a list method. Servers with many tools or resources send them in pages; stopping at the first page loses the rest.
 async function listAll(entry, method, key, opts = {}) {
@@ -243,7 +253,7 @@ async function negotiate(entry) {
 // Ask for list-changed notifications. stdio: a request whose "response" never comes; its notifications arrive on the shared stdout.
 function openListen(entry) {
   if (entry.kind === 'stdio') {
-    const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo()) };
+    const msg = { jsonrpc: '2.0', id: 'listen-' + entry.nextId++, method: 'subscriptions/listen', params: modern.withMeta({ notifications: { toolsListChanged: true, resourcesListChanged: true, promptsListChanged: true } }, clientInfo(), input.capabilities()) };
     try { entry.proc.stdin.write(JSON.stringify(msg) + '\n'); } catch {}
   } else if (entry.kind === 'http') listenHttp(entry);
 }
@@ -262,7 +272,7 @@ function startServer(name, def, { register = true } = {}) {
       entry.protocol = modern.MODERN; entry.hasPrompts = !!d.capabilities?.prompts; entry.hasResources = !!d.capabilities?.resources;
       entry.instructions = typeof d.instructions === 'string' ? d.instructions : ''; entry.serverInfo = d._meta?.[modern.K.server]; entry.initialized = true;
     } else {
-      const init = await rpc(entry, 'initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: clientInfo() }, 20000);
+      const init = await rpc(entry, 'initialize', { protocolVersion: PROTOCOL, capabilities: input.capabilities(), clientInfo: clientInfo() }, 20000);
       entry.protocol = typeof init?.protocolVersion === 'string' ? init.protocolVersion : PROTOCOL; entry.hasPrompts = !!init?.capabilities?.prompts;
       entry.instructions = typeof init?.instructions === 'string' ? init.instructions : ''; entry.hasResources = !!init?.capabilities?.resources; // the server's own guidance for the model; whether it serves resources
       entry.initialized = true;
@@ -424,23 +434,40 @@ function formatResult(r) {
   if (!text.trim() && r?.structuredContent !== undefined) text = JSON.stringify(r.structuredContent, null, 1);
   return r?.isError ? 'ERROR: ' + text : text;
 }
-async function callTool(fullName, args, signal) {
+// One tools/call. A modern server may answer `input_required` with questions for the person or the model (inputRequests); we answer them and
+// retry the same call with the answers (and the server's requestState) until it completes. Legacy servers ask mid-call instead (see onServerMessage).
+async function callWithInput(e, params, signal, ctx, progressToken) {
+  for (let round = 0; round < 8; round++) {
+    const r = await rpc(e, 'tools/call', params, 120000, { signal, progressToken });
+    if (r?.resultType !== 'input_required') return r;
+    const inputResponses = {};
+    for (const [key, req] of Object.entries(r.inputRequests || {})) {
+      inputResponses[key] = await input.respond(e, req?.method, req?.params, ctx).catch((err) => ({ error: { code: err.code || -32603, message: err.message } }));
+    }
+    params = { ...params, inputResponses, ...(r.requestState !== undefined ? { requestState: r.requestState } : {}) };
+    if (signal?.aborted) throw new Error('Cancelled');
+  }
+  throw new Error('The server kept asking for input and never finished the call.');
+}
+async function callTool(fullName, args, signal, ctx = null) {
   const [, server, ...rest] = fullName.split('__');
   const e = servers.get(server);
   if (!e || e.status !== 'running') throw new Error(`MCP server ${server} not running`);
   if (offTools(e).includes(rest.join('__'))) throw new Error(`Tool ${rest.join('__')} is disabled in settings`);
   if (e.kind === 'builtin') { try { return await google.callTool(server, rest.join('__'), args); } catch (err) { return 'ERROR: ' + err.message; } }
   const progressToken = 'p' + (e.nextId || 0);
+  const params = { name: rest.join('__'), arguments: args, _meta: { progressToken } };
+  const mine = ctx ? { ...ctx, samples: 0 } : null; e.ctx = mine; // who to ask when this server asks something mid-call
   let r;
-  try { r = await rpc(e, 'tools/call', { name: rest.join('__'), arguments: args, _meta: { progressToken } }, 120000, { signal, progressToken }); }
+  try { r = await callWithInput(e, params, signal, mine, progressToken); }
   catch (err) {
     if (err.code === modern.ERR.HEADER_MISMATCH) { // the tool's schema (its x-mcp-header parameters) changed: re-read the tools and try once more
       await refreshTools(e);
-      try { r = await rpc(e, 'tools/call', { name: rest.join('__'), arguments: args, _meta: { progressToken } }, 120000, { signal, progressToken }); return formatResult(r); } catch (err2) { throw err2; }
+      return formatResult(await callWithInput(e, params, signal, mine, progressToken));
     }
     if (/unknown tool|not found|invalid params/i.test(err.message)) await refreshTools(e);
     throw err;
-  }
+  } finally { if (e.ctx === mine) e.ctx = null; }
   return formatResult(r);
 }
 

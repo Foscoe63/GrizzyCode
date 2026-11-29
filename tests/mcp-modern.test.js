@@ -77,3 +77,54 @@ test('http: modern server gets mirrored headers, no session; legacy server (400,
   assert.deepStrictEqual(mcp.status().find((s) => s.name === 'h2').tools, ['old']);
   await mcp.removeServer('h2'); legacySrv.s.close(); mcp.stopAll();
 });
+
+// ---- elicitation and sampling ----
+const input = require('../src/main/mcp-input');
+const fakeUI = () => { const asked = []; return { asked, ui: { ask: async (ctx, p) => { asked.push(p); return p.elicit ? { action: 'accept', content: { name: 'Ada' } } : 'once'; }, complete: async () => ({ text: 'generated', model: 'm1' }) } }; };
+
+test('no UI: no capabilities are declared, and the requests are refused', async () => {
+  input.setUI(null); assert.deepStrictEqual(input.capabilities(), {});
+  await assert.rejects(input.respond({ name: 's' }, 'elicitation/create', {}, null), /not supported/);
+});
+
+test('elicitation: flat schemas only, values are checked, declining is an answer', async () => {
+  const f = fakeUI(); input.setUI(f.ui); const ctx = { convId: 'c', emit() {} };
+  assert.deepStrictEqual(input.capabilities(), { sampling: {}, elicitation: { form: {} } });
+  const schema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+  assert.deepStrictEqual(await input.respond({ name: 's' }, 'elicitation/create', { message: 'Who?', requestedSchema: schema }, ctx), { action: 'accept', content: { name: 'Ada' } });
+  await assert.rejects(input.respond({ name: 's' }, 'elicitation/create', { requestedSchema: { type: 'object', properties: { x: { type: 'object' } } } }, ctx), /string, number/);
+  assert.deepStrictEqual(await input.respond({ name: 's' }, 'elicitation/create', { mode: 'url', url: 'https://x' }, ctx), { action: 'decline' });
+  assert.deepStrictEqual(input.cleanContent({ properties: { n: { type: 'integer', minimum: 1 } } }, { n: '0' }), 'n must be at least 1');
+  input.setUI(null);
+});
+
+test('sampling: needs approval, text only, capped per call', async () => {
+  const f = fakeUI(); input.setUI(f.ui); const ctx = { convId: 'c', emit() {} };
+  const r = await input.respond({ name: 's' }, 'sampling/createMessage', { messages: [{ role: 'user', content: { type: 'text', text: 'hi' } }], maxTokens: 99999 }, ctx);
+  assert.deepStrictEqual([r.role, r.content.text, r.model], ['assistant', 'generated', 'm1']);
+  assert.strictEqual(f.asked[0].sample.maxTokens, 4000);
+  input.setUI({ ...f.ui, ask: async () => 'deny' });
+  await assert.rejects(input.respond({ name: 's' }, 'sampling/createMessage', { messages: [{ role: 'user', content: 'x' }] }, ctx), /declined/);
+  for (let i = 0; i < input.MAX_SAMPLES; i++) await input.respond({ name: 's' }, 'sampling/createMessage', { messages: [{ role: 'user', content: 'x' }] }, ctx).catch(() => {});
+  await assert.rejects(input.respond({ name: 's' }, 'sampling/createMessage', { messages: [{ role: 'user', content: 'x' }] }, ctx), /Too many/);
+  input.setUI(null);
+});
+
+test('modern stdio: input_required is answered and the call retried with inputResponses and requestState', async () => {
+  const f = fakeUI(); input.setUI(f.ui);
+  const log = path.join(os.tmpdir(), 'mock-mrtr-' + process.pid + '.log');
+  assert.ok((await mcp.saveServer({ name: 'mrtr1', def: { command: process.execPath, args: [mock], env: { MOCK_LOG: log, MOCK_MODE: 'modern' } } })).ok);
+  const meta = fs.readFileSync(log + '.meta', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(meta[0].caps, { sampling: {}, elicitation: { form: {} } });
+  const out = await mcp.callTool('mcp__mrtr1__ask', {}, null, { convId: 'c', emit() {} });
+  assert.match(out, /state:st1/); assert.match(out, /"action":"accept"/); assert.match(out, /generated/);
+  await mcp.removeServer('mrtr1'); input.setUI(null);
+});
+
+test('legacy stdio: a mid-call elicitation request is answered on the same connection', async () => {
+  const f = fakeUI(); input.setUI(f.ui);
+  assert.ok((await mcp.saveServer({ name: 'leg2', def: { command: process.execPath, args: [mock], env: { MOCK_LOG: path.join(os.tmpdir(), 'mock-leg2.log') } } })).ok);
+  const out = await mcp.callTool('mcp__leg2__ask', {}, null, { convId: 'c', emit() {} });
+  assert.match(out, /answered:.*"action":"accept"/);
+  await mcp.removeServer('leg2'); input.setUI(null);
+});

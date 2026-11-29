@@ -7,10 +7,10 @@ const K = { version: 'io.modelcontextprotocol/protocolVersion', info: 'io.modelc
 const ERR = { HEADER_MISMATCH: -32020, MISSING_CAPABILITY: -32021, UNSUPPORTED_VERSION: -32022 };
 const isModernError = (code) => code === ERR.HEADER_MISMATCH || code === ERR.MISSING_CAPABILITY || code === ERR.UNSUPPORTED_VERSION;
 
-// This client declares no optional capabilities: it does not answer sampling, elicitation or roots requests. A conforming server therefore
-// never returns them as inputRequests (it MUST NOT ask for what the client has not declared).
-const meta = (clientInfo, extra = {}) => ({ [K.version]: MODERN, [K.info]: clientInfo, [K.caps]: {}, ...extra });
-function withMeta(params, clientInfo) { const p = { ...(params || {}) }; p._meta = { ...meta(clientInfo), ...(p._meta || {}) }; return p; }
+// The capabilities come from mcp-input (sampling and elicitation when the app can show them, none otherwise). A conforming server never
+// returns an inputRequest for a capability the client has not declared. Roots are never declared.
+const meta = (clientInfo, extra = {}, caps = {}) => ({ [K.version]: MODERN, [K.info]: clientInfo, [K.caps]: caps, ...extra });
+function withMeta(params, clientInfo, caps = {}) { const p = { ...(params || {}) }; p._meta = { ...meta(clientInfo, {}, caps), ...(p._meta || {}) }; return p; }
 
 // ---- HTTP header mirroring ----
 const SAFE = /^[\x20-\x7E]*$/; // visible ASCII and space; control characters and anything outside are not

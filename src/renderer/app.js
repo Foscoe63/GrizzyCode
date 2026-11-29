@@ -610,7 +610,27 @@ function approvalCard(ev) {
   const a = document.createElement('div'); a.className = 'approve';
   const row = document.createElement('div'); row.className = 'row';
   const btn = (label, cls, decision) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = cls; b.onclick = () => { gc.agent.approve(ev.approvalId, decision); a.remove(); typing(true); }; row.appendChild(b); };
-  if (ev.secret) {
+  if (ev.elicit) { // a connector asks a question: a small form built from its flat schema
+    const { server, message, schema } = ev.elicit;
+    a.innerHTML = `<div class="what"><b>${esc(server)}</b> asks: ${esc(message || 'Please provide some information.')}</div>`;
+    const form = document.createElement('div'); form.style.cssText = 'display:grid;gap:6px;margin:6px 0'; const fields = {};
+    for (const [k, p] of Object.entries(schema.properties || {})) {
+      const lab = document.createElement('label'); lab.style.cssText = 'display:grid;gap:2px;font-size:12px'; lab.append(`${p.title || k}${(schema.required || []).includes(k) ? ' *' : ''}${p.description ? ' — ' + p.description : ''}`);
+      const opts = p.enum || (p.oneOf || []).map((o) => o.const); let el;
+      if (p.type === 'boolean') { el = document.createElement('input'); el.type = 'checkbox'; el.checked = !!p.default; }
+      else if (opts?.length) { el = document.createElement('select'); for (const o of ['', ...opts]) { const op = document.createElement('option'); op.value = o; op.textContent = o || '—'; el.appendChild(op); } el.value = p.default ?? ''; }
+      else { el = document.createElement('input'); el.type = p.type === 'string' ? 'text' : 'number'; if (p.default != null) el.value = p.default; }
+      fields[k] = el; lab.appendChild(el); form.appendChild(lab);
+    }
+    a.appendChild(form);
+    const send = (action) => { const content = {}; for (const [k, el] of Object.entries(fields)) content[k] = el.type === 'checkbox' ? el.checked : el.value; gc.agent.approve(ev.approvalId, { action, content }); a.remove(); typing(true); };
+    const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'primary'; ok.textContent = 'Submit'; ok.onclick = () => send('accept'); row.appendChild(ok);
+    const no = document.createElement('button'); no.type = 'button'; no.className = 'outline'; no.textContent = 'Decline'; no.onclick = () => send('decline'); row.appendChild(no);
+  } else if (ev.sample) { // a connector asks the app's model to write something: show exactly what it would send
+    const { server, system, messages, maxTokens } = ev.sample;
+    a.innerHTML = `<div class="what"><b>${esc(server)}</b> wants to use your model (up to ${maxTokens} tokens). It would send:<br><code>${esc([system && 'system: ' + system, ...messages.map((m) => m.role + ': ' + m.text)].filter(Boolean).join('\n').slice(0, 1500))}</code></div>`;
+    btn('Allow once', 'primary', 'once'); btn('Deny', 'outline', 'deny');
+  } else if (ev.secret) {
     a.innerHTML = `<div class="what">Agent needs a secret: <b>${esc(ev.input.name)}</b>${ev.input.reason ? ' — ' + esc(ev.input.reason) : ''}<br><small>Saved encrypted on this Mac. The agent never sees the value; shell commands get it as the variable ${esc(ev.input.name)}.</small></div>`;
     const inp = document.createElement('input'); inp.type = 'password'; inp.placeholder = 'Paste or type the value'; inp.autocomplete = 'off'; inp.style.cssText = 'width:100%;margin:6px 0';
     a.appendChild(inp);
