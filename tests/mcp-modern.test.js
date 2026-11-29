@@ -128,3 +128,25 @@ test('legacy stdio: a mid-call elicitation request is answered on the same conne
   assert.match(out, /answered:.*"action":"accept"/);
   await mcp.removeServer('leg2'); input.setUI(null);
 });
+
+test('server names: "__" and a trailing "_" are refused because they break mcp__server__tool', () => {
+  const def = { command: 'x' };
+  for (const bad of ['a__b', 'a_', 'my__srv', '_a', '']) assert.ok(mcp.validate(bad, def), bad);
+  for (const good of ['a', 'ab', 'my-srv', 'my_srv', 'srv2', 'a-b_c']) assert.strictEqual(mcp.validate(good, def), null, good);
+});
+
+test('a config that cannot be parsed is kept as .corrupt, not silently overwritten', async () => {
+  fs.mkdirSync(path.dirname(mcp.configPath()), { recursive: true });
+  fs.writeFileSync(mcp.configPath(), '{ "mcpServers": { "keep": { "command": "x" } '); // a typo from a hand edit
+  assert.deepStrictEqual(mcp.readConfig().mcpServers, {});
+  assert.match(fs.readFileSync(mcp.configPath() + '.corrupt', 'utf8'), /"keep"/);
+  fs.rmSync(mcp.configPath() + '.corrupt', { force: true }); fs.rmSync(mcp.configPath(), { force: true });
+});
+
+test('sampling: what is sent is what the card shows (nothing past 4000 characters)', async () => {
+  const f = fakeUI(); input.setUI(f.ui); const ctx = { convId: 'c', emit() {} };
+  let sent; input.setUI({ ...f.ui, complete: async (c, req) => { sent = req; return { text: 'ok', model: 'm', stopReason: 'endTurn' }; } });
+  await input.respond({ name: 's' }, 'sampling/createMessage', { messages: [{ role: 'user', content: { type: 'text', text: 'x'.repeat(9000) } }] }, ctx);
+  assert.strictEqual(sent.messages[0].content.length, 4000);
+  input.setUI(null);
+});
