@@ -315,13 +315,14 @@ function stopServer(name) { const e = servers.get(name); if (e) { stopEntry(e); 
 const policyIn = (def, tool) => ((def?.disabledTools || []).includes(tool) ? 'block' : (def?.allowedTools || []).includes(tool) ? 'allow' : 'ask');
 const toolInfo = (t, def = {}) => ({ name: t.name, description: (t.description || '').slice(0, 200), enabled: policyIn(def, t.name) !== 'block', policy: policyIn(def, t.name), readOnly: t.annotations?.readOnlyHint === true, annotated: !!t.annotations && ('readOnlyHint' in t.annotations || 'destructiveHint' in t.annotations) });
 const offTools = (e) => e.def?.disabledTools || [];
+const withCapability = (row) => ({ ...row, capability: require('./capability').capability({ disabled: row.disabled, status: row.status, error: row.error, auth: row.auth, missingSecrets: row.builtin ? [] : require('./secrets').missing(row.def), tools: row.tools }) });
 function list() {
   const c = readConfig(), cfg = c.mcpServers || {};
   return [...builtinNames().map((n) => [n, defOf(c, n)]), ...Object.entries(cfg)].map(([name, def]) => {
     const e = servers.get(name);
     if (def.builtin) return { name, def, type: 'builtin', builtin: true, label: google.APPS[name].label, disabled: !!def.disabled, status: def.disabled ? 'disabled' : e?.status || 'stopped', error: null, stderr: '', tools: (e?.tools || google.toolList(name)).map((t) => toolInfo(t, def)), auth: { state: google.state(), account: google.account(), configured: google.configured() } };
     return { name, def, type: def.url ? 'http' : 'stdio', disabled: !!def.disabled, status: def.disabled ? 'disabled' : e?.status || 'stopped', error: e?.error || null, stderr: e?.stderr || '', tools: (e?.tools || []).map((t) => toolInfo(t, def)), auth: def.url ? { state: mcpauth.signedIn(name, def) ? 'signed-in' : e?.authRequired ? 'required' : 'none', clientId: def.oauth?.clientId || '' } : null };
-  });
+  }).map(withCapability);
 }
 // Save (add or edit, with optional rename) and (re)start just that server.
 async function saveServer({ name, def, oldName }) {
