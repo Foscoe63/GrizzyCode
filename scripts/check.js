@@ -534,7 +534,7 @@ app.whenReady().then(() => srv.listen(0, async () => {
   store.saveSettings({ capShell: false }); const w2 = tmp();
   c = store.newConversation({ mode: 'code', cwd: w2, permissionMode: 'bypassPermissions' }); script = [toolTurn('bash', { command: 'echo hi > nope.txt' }), textTurn('done')];
   await agent.send(c.id, 'run it', () => {});
-  assert(!fs.existsSync(path.join(w2, 'nope.txt')) && JSON.stringify(store.getConversation(c.id).messages).includes('not enabled'), 'agent: a disabled tool is refused even if the model asks for it');
+  assert(!fs.existsSync(path.join(w2, 'nope.txt')) && /not (enabled|offered)/.test(JSON.stringify(store.getConversation(c.id).messages)), 'agent: a disabled tool is refused even if the model asks for it');
   store.saveSettings({ capShell: true, maxSteps: 2 }); let calls = 0;
   c = store.newConversation({ mode: 'code', cwd: w2, permissionMode: 'bypassPermissions' }); script = [0, 1, 2, 3, 4].map(() => (body) => { calls++; return toolTurn('list_dir', { path: '.' }); });
   await agent.send(c.id, 'loop', () => {}); assert(calls === 2, 'claude code: max steps per message is honoured (' + calls + ')'); store.saveSettings({ maxSteps: 40 });

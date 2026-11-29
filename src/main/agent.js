@@ -18,7 +18,7 @@ const hooks = require('./hooks');
 const reviewer = require('./reviewer');
 const artifacts = require('./artifacts');
 const savings = require('./savings');
-const repair = require('./repair'); const toolguard = require('./toolguard');
+const spend = require('./spend'); const repair = require('./repair'); const toolguard = require('./toolguard');
 const lsp = require('./lsp');
 const checkpoints = require('./checkpoints');
 const path = require('path');
@@ -405,6 +405,7 @@ async function send(convId, userText, emit, images = [], opts = {}) {
   const s = store.getSettings({ reveal: true });
   const conv = store.getConversation(convId);
   if (conv.agentId && !agents.allowedIn(agents.get(conv.agentId), conv)) { conv.agentId = ''; store.saveConversation(conv); } // a GrizzyWork-only agent never runs outside GrizzyWork
+  { const stop = spend.block(s, store.getUsage()); if (stop) { emit({ type: 'error', convId, message: stop }); return; } } // the monthly spend limit
   if (acp.isAcp(conv.model || agents.get(conv.agentId)?.model || s.model)) return acp.send(convId, userText, emit, conv.model || agents.get(conv.agentId)?.model || s.model); // Grizzy / OpenCode = real agent CLIs over ACP
   let hookContext = '';
   if (!conv.ssh) {

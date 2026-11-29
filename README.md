@@ -48,6 +48,9 @@
 | 🪟 | **Windows and layout** | Side Chat, stacked Split View, resizable sidebars, a full-width status bar, and window size restored between launches. |
 | 🎨 | **Themes** | Settings → Appearance has built-in themes plus light and dark modes. |
 | 🔗 | **Deep links** | `grizzycode://` links open GrizzyCode; it registers itself as the handler in the packaged app. |
+| 🍎 | **Mac apps** | Off by default (Settings → Capabilities → Use Mac apps). The model can read Reminders, Calendar, Contacts, Notes, unread Mail subjects and what Music is playing; adding a reminder or event, creating a note and controlling Music ask first. Text from notes, mail and contacts is marked as untrusted. |
+| 🪝 | **Webhook and folder triggers** | A scheduled task can start from a local webhook (`POST http://127.0.0.1:8771/schedules/<name>/trigger` with a token, off by default, loopback only, body treated as untrusted data) or a few seconds after files in a folder change. |
+| 💰 | **Spend limit** | Settings → Usage → Monthly spend limit stops new runs once the estimated month's cost reaches it. Models on this Mac cost nothing and are never stopped. |
 | 📈 | **Usage and billing** | Token usage across Chat and Code by model (7, 30 or 90 days) and estimated spend on this Mac. No subscription, no fees. |
 
 ## 🚀 Quick start

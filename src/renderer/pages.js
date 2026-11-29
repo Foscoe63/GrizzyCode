@@ -168,13 +168,13 @@ async function artChats(tabs) {
 gc.artifacts.onUpdate(() => { if (pageName === 'artifacts' && artTab === 'saved') pgArtifacts(); });
 
 // ---------------- Scheduled ----------------
-const describe = (s) => (s.every === 'interval' ? `Every ${s.minutes % 60 === 0 && s.minutes >= 60 ? s.minutes / 60 + ' h' : s.minutes + ' min'}` : s.every === 'weekdays' ? `Weekdays at ${s.time}` : `Daily at ${s.time}`) + ` · ${s.mode === 'code' ? 'Code in ' + folderName(s.cwd) : 'Chat'}`;
+const describe = (s) => (s.every === 'webhook' ? 'On a local webhook' : s.every === 'folder' ? `When files change in ${folderName(s.watchPath) || 'a folder'}` : s.every === 'interval' ? `Every ${s.minutes % 60 === 0 && s.minutes >= 60 ? s.minutes / 60 + ' h' : s.minutes + ' min'}` : s.every === 'weekdays' ? `Weekdays at ${s.time}` : `Daily at ${s.time}`) + ` · ${s.mode === 'code' ? 'Code in ' + folderName(s.cwd) : 'Chat'}`;
 async function pgScheduled() {
   const list = await gc.schedules.list();
   if (schedSel) {
-    const s = schedSel === 'new' ? { id: null, name: '', prompt: '', mode: 'chat', cwd: null, permissionMode: 'acceptEdits', every: 'daily', minutes: 60, time: '09:00', enabled: true } : list.find((x) => x.id === schedSel);
+    const s = schedSel === 'new' ? { id: null, name: '', prompt: '', mode: 'chat', cwd: null, permissionMode: 'acceptEdits', every: 'daily', watchPath: '', minutes: 60, time: '09:00', enabled: true } : list.find((x) => x.id === schedSel);
     if (!s) { schedSel = null; return pgScheduled(); }
-    let cwd = s.cwd, mode = s.mode, pm = s.permissionMode, every = s.every;
+    let cwd = s.cwd, mode = s.mode, pm = s.permissionMode, every = s.every, watchPath = s.watchPath || '';
     const seg = (id, opts, val) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${val === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     $('page').innerHTML = shell(s.id ? 'Edit task' : 'New scheduled task', '<button class="outline" id="sBack">← Cancel</button>', `
       <label class="fld">Name<input id="sName" value="${esc(s.name)}" placeholder="e.g. Morning summary"></label>
@@ -182,25 +182,28 @@ async function pgScheduled() {
       <div class="fld">Runs as ${seg('sMode', [['chat', 'Chat'], ['code', 'Code session']], mode)}</div>
       <div class="fld" id="sCode" ${mode === 'code' ? '' : 'hidden'}>Folder <div class="inl"><code id="sFolder">${esc(cwd || 'None')}</code><button class="outline" id="sPick">Choose…</button></div>
         <div class="inl" style="margin-top:8px">Permissions ${seg('sPm', [['acceptEdits', 'Accept edits'], ['bypassPermissions', 'Bypass']], pm)}</div><p class="hint">Unattended runs can’t ask for approval; anything the mode doesn’t allow is denied.</p></div>
-      <div class="fld">Repeats ${seg('sEvery', [['interval', 'Interval'], ['daily', 'Daily'], ['weekdays', 'Weekdays']], every)}
-        <div class="inl" style="margin-top:8px"><span id="sIntBox" ${every === 'interval' ? '' : 'hidden'}>Every <input id="sMin" type="number" min="1" value="${s.minutes}" style="width:80px"> minutes</span><span id="sTimeBox" ${every === 'interval' ? 'hidden' : ''}>At <input id="sTime" type="time" value="${esc(s.time.padStart(5, '0'))}"></span></div></div>
+      <div class="fld">Repeats ${seg('sEvery', [['interval', 'Interval'], ['daily', 'Daily'], ['weekdays', 'Weekdays'], ['webhook', 'Webhook'], ['folder', 'Folder']], every)}
+        <div class="inl" id="sEventBox" style="margin-top:8px" ${every === 'webhook' || every === 'folder' ? '' : 'hidden'}><span id="sHookBox" ${every === 'webhook' ? '' : 'hidden'}><p class="hint">Runs when something on this Mac sends <code>POST http://127.0.0.1:&lt;port&gt;/schedules/&lt;task name&gt;/trigger</code> with the token in <code>~/.GrizzyCode/data/webhook-token</code>. Turn it on in Settings → Capabilities → Local webhooks. The request body reaches the model as untrusted data.</p></span><span id="sFolderBox" ${every === 'folder' ? '' : 'hidden'}>Watch <code id="sWatch">${esc(watchPath || 'None')}</code> <button class="outline" id="sWatchPick">Choose…</button><p class="hint">Runs a few seconds after files in the folder stop changing.</p></span></div>
+        <div class="inl" style="margin-top:8px"><span id="sIntBox" ${every === 'interval' ? '' : 'hidden'}>Every <input id="sMin" type="number" min="1" value="${s.minutes}" style="width:80px"> minutes</span><span id="sTimeBox" ${every === 'interval' || every === 'webhook' || every === 'folder' ? 'hidden' : ''}>At <input id="sTime" type="time" value="${esc(s.time.padStart(5, '0'))}"></span></div></div>
       <div class="pg-actions"><button class="primary" id="sSave2">Save task</button></div>`);
     const wire = (id, set) => $('page').querySelectorAll(`#${id} button`).forEach((b) => (b.onclick = () => { set(b.dataset.v); $('page').querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle('on', x === b)); }));
     wire('sMode', (v) => { mode = v; P('#sCode').hidden = v !== 'code'; }); wire('sPm', (v) => (pm = v));
-    wire('sEvery', (v) => { every = v; P('#sIntBox').hidden = v !== 'interval'; P('#sTimeBox').hidden = v === 'interval'; });
+    wire('sEvery', (v) => { every = v; const ev = v === 'webhook' || v === 'folder'; P('#sIntBox').hidden = v !== 'interval'; P('#sTimeBox').hidden = v === 'interval' || ev; P('#sEventBox').hidden = !ev; P('#sHookBox').hidden = v !== 'webhook'; P('#sFolderBox').hidden = v !== 'folder'; });
+    P('#sWatchPick').onclick = async () => { const f = await gc.pickFolder(); if (f) { watchPath = f; P('#sWatch').textContent = f; } };
     P('#sBack').onclick = () => { schedSel = null; pgScheduled(); };
     P('#sPick').onclick = async () => { const f = await gc.pickFolder(); if (f) { cwd = f; P('#sFolder').textContent = f; } };
     P('#sSave2').onclick = async () => {
       if (!P('#sPrompt').value.trim()) return toast('Add a prompt first');
+      if (every === 'folder' && !watchPath) return toast('Choose a folder to watch');
       if (mode === 'code') { if (!cwd) return toast('Choose a folder'); if (!(await ensureTrusted(cwd))) return; if (pm === 'bypassPermissions' && !(await gc.confirm('Run this task in bypass permissions mode?', 'It will edit files and run commands in that folder with nobody watching.', 'Bypass permissions'))) return; }
-      await gc.schedules.save({ id: s.id, name: P('#sName').value, prompt: P('#sPrompt').value, mode, cwd, permissionMode: pm, every, minutes: P('#sMin').value, time: P('#sTime').value, enabled: s.enabled });
+      await gc.schedules.save({ id: s.id, name: P('#sName').value, prompt: P('#sPrompt').value, mode, cwd, permissionMode: pm, every, watchPath, minutes: P('#sMin').value, time: P('#sTime').value, enabled: s.enabled });
       schedSel = null; toast('Task saved'); pgScheduled();
     };
     return;
   }
   $('page').innerHTML = shell('Scheduled', '<button class="primary" id="sNew">New task</button>',
     list.length ? list.map((s) => `<div class="task" data-id="${s.id}"><input type="checkbox" class="switch" ${s.enabled ? 'checked' : ''} title="Enabled">
-      <div class="grow"><b>${esc(s.name)}</b><p>${esc(describe(s))}</p><i>${s.enabled ? 'Next ' + when(s.nextRun) : 'Paused'} · Last ${when(s.lastRun)}${s.lastStatus ? ' · ' + esc(s.lastStatus) : ''}</i></div>
+      <div class="grow"><b>${esc(s.name)}</b><p>${esc(describe(s))}</p><i>${s.enabled ? (s.nextRun ? 'Next ' + when(s.nextRun) : 'Waits for its trigger') : 'Paused'} · Last ${when(s.lastRun)}${s.lastStatus ? ' · ' + esc(s.lastStatus) : ''}</i></div>
       ${s.lastConvId ? '<button class="outline t-last">Last run</button>' : ''}<button class="outline t-run">Run now</button><button class="outline t-edit">Edit</button><button class="outline danger t-del">Delete</button></div>`).join('')
       : '<div class="pg-empty">Scheduled tasks run a prompt on a timer while GrizzyCode is open or in the tray.<br>Create one to get started.</div>');
   P('#sNew').onclick = () => { schedSel = 'new'; pgScheduled(); };

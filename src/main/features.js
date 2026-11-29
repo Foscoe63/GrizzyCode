@@ -6,9 +6,11 @@ const store = require('./store');
 const agent = require('./agent');
 
 let emit = () => {}, broadcast = () => {};
+const listeners = [];
+const onChange = (fn) => listeners.push(fn);
 const file = (n) => path.join(store.root(), n + '.json');
 const read = (n) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return []; } };
-const write = (n, v) => { fs.mkdirSync(store.root(), { recursive: true }); fs.writeFileSync(file(n), JSON.stringify(v, null, 2)); broadcast('features:update', n); };
+const write = (n, v) => { fs.mkdirSync(store.root(), { recursive: true }); fs.writeFileSync(file(n), JSON.stringify(v, null, 2)); broadcast('features:update', n); for (const f of listeners) { try { f(n); } catch {} } };
 
 // Unattended runs cannot answer approval prompts: anything the permission mode does not already allow is denied.
 const unattended = (after) => (ev) => {
@@ -17,7 +19,10 @@ const unattended = (after) => (ev) => {
 };
 
 // ---------------- schedules ----------------
+// Webhook and folder tasks have no next time: something else starts them.
+const EVENT = new Set(['webhook', 'folder']);
 function computeNext(s, from = Date.now()) {
+  if (EVENT.has(s.every)) return null;
   if (s.every === 'interval') return from + Math.max(1, Number(s.minutes) || 60) * 60000;
   const [h, m] = (s.time || '09:00').split(':').map(Number);
   const d = new Date(from); d.setHours(h || 0, m || 0, 0, 0);
@@ -29,7 +34,7 @@ const listSchedules = () => read('schedules');
 function saveSchedule(p) {
   const l = listSchedules();
   const rec = { id: p.id || crypto.randomUUID(), name: (p.name || '').trim() || 'Untitled task', prompt: p.prompt || '', mode: p.mode === 'code' ? 'code' : 'chat', cwd: p.mode === 'code' ? p.cwd || null : null,
-    permissionMode: p.permissionMode === 'bypassPermissions' ? 'bypassPermissions' : 'acceptEdits', every: ['interval', 'daily', 'weekdays'].includes(p.every) ? p.every : 'daily',
+    permissionMode: p.permissionMode === 'bypassPermissions' ? 'bypassPermissions' : 'acceptEdits', every: ['interval', 'daily', 'weekdays', 'webhook', 'folder'].includes(p.every) ? p.every : 'daily', watchPath: p.every === 'folder' ? String(p.watchPath || '') : '',
     minutes: Math.max(1, Number(p.minutes) || 60), time: /^\d{1,2}:\d{2}$/.test(p.time) ? p.time : '09:00', enabled: p.enabled !== false, lastRun: 0, lastStatus: '', lastConvId: null };
   const i = l.findIndex((x) => x.id === rec.id);
   if (i >= 0) { Object.assign(rec, { lastRun: l[i].lastRun, lastStatus: l[i].lastStatus, lastConvId: l[i].lastConvId }); l[i] = rec; } else l.push(rec);
@@ -37,19 +42,19 @@ function saveSchedule(p) {
 }
 const removeSchedule = (id) => write('schedules', listSchedules().filter((x) => x.id !== id));
 const running = new Set();
-async function runSchedule(id) {
+function runSchedule(id, extra = '') {
   const l = listSchedules(); const s = l.find((x) => x.id === id);
   if (!s || running.has(id) || !s.prompt.trim()) return null;
   running.add(id);
   const c = store.newConversation({ mode: s.mode, cwd: s.cwd, permissionMode: s.mode === 'code' ? s.permissionMode : undefined });
   const finish = (status) => { running.delete(id); const cur = listSchedules(); const t = cur.find((x) => x.id === id); if (t) { t.lastRun = Date.now(); t.lastStatus = status; t.lastConvId = c.id; t.nextRun = computeNext(t); write('schedules', cur); } };
   s.lastRun = Date.now(); s.lastConvId = c.id; s.lastStatus = 'running'; write('schedules', l);
-  agent.send(c.id, s.prompt, unattended((ev) => { if (ev.type === 'done') finish('ok'); else if (ev.type === 'error') finish('error: ' + ev.message); }), [], { title: `⏰ ${s.name}` });
+  agent.send(c.id, s.prompt + extra, unattended((ev) => { if (ev.type === 'done') finish('ok'); else if (ev.type === 'error') finish('error: ' + ev.message); }), [], { title: `⏰ ${s.name}` });
   return c.id;
 }
 function tick() {
   const now = Date.now();
-  for (const s of listSchedules()) if (s.enabled && s.nextRun <= now && !running.has(s.id)) runSchedule(s.id);
+  for (const s of listSchedules()) if (s.enabled && s.nextRun && s.nextRun <= now && !running.has(s.id)) runSchedule(s.id);
 }
 
 // ---------------- dispatch ----------------
@@ -110,4 +115,4 @@ function init(o) {
 }
 const stop = () => clearInterval(timer);
 
-module.exports = { init, stop, computeNext, listSchedules, saveSchedule, removeSchedule, runSchedule, tick, listDispatch, startDispatch, stopDispatch, removeDispatch, listArtifacts };
+module.exports = { onChange, init, stop, computeNext, listSchedules, saveSchedule, removeSchedule, runSchedule, tick, listDispatch, startDispatch, stopDispatch, removeDispatch, listArtifacts };

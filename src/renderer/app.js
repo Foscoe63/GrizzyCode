@@ -1197,7 +1197,7 @@ function loadSettingFields() {
   $('devOnly').hidden = !settings.devMode; syncSeg();
 }
 async function commitField(el) {
-  const k = el.dataset.s; let v = el.type === 'checkbox' ? el.checked : el.dataset.t === 'int' ? Number(el.value) : el.value;
+  const k = el.dataset.s; let v = el.type === 'checkbox' ? el.checked : el.dataset.t === 'int' || el.dataset.t === 'float' ? Number(el.value) : el.value;
   if (typeof v === 'string' && !['preferences', 'displayName'].includes(k)) v = v.trim();
   const r = await commit({ [k]: v });
   if (r.rejected?.includes(k)) { toast('That value isn’t valid, so it wasn’t saved'); el.value = settings[k] ?? ''; if (el.type === 'checkbox') el.checked = !!settings[k]; return; }
