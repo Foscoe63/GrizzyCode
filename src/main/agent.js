@@ -18,7 +18,7 @@ const hooks = require('./hooks');
 const reviewer = require('./reviewer');
 const artifacts = require('./artifacts');
 const savings = require('./savings');
-const repair = require('./repair');
+const repair = require('./repair'); const toolguard = require('./toolguard');
 const lsp = require('./lsp');
 const checkpoints = require('./checkpoints');
 const path = require('path');
@@ -183,6 +183,7 @@ async function execTool(conv, convId, c, toolDefs, s, emit, signal, who = '', li
     if (!toolDefs.some((t) => t.name === c.name)) throw new Error(`The tool ${c.name} is only available to agents that sit in a department${c.name === 'dismiss_agent' ? ' as its lead' : ''}.`);
     return teamTool(conv, convId, c, run);
   }
+  { const out = toolguard.checkScope(convId, who, c.name, savings.unknownToolHint(c.name, mcp.toolDefs())); if (out && !savings.resolveBare(c, mcp.toolDefs())) throw new Error(out); } // not in the schema sent with this request
   const allMcp = [...mcp.toolDefs(), ...mods.toolDefs()];
   const real = savings.unwrapInvoke(c, allMcp) || savings.resolveBare(c, mcp.toolDefs()); if (real) c = real; // mcp_invoke runs (and is approved as) the real connector tool
   if (c.name === 'use_skill') { const id = String(c.input?.id || ''); if (id && mcp.toolDefs().some((d) => (/^mcp__(.+?)__/.exec(d.name) || [])[1] === id)) throw new Error(`"${id}" is a connector (MCP server), not a skill. Call mcp_tools with server "${id}" to list its tools and mcp_invoke to call one.`); }
@@ -190,6 +191,7 @@ async function execTool(conv, convId, c, toolDefs, s, emit, signal, who = '', li
   const verdict = mods.isModTool(c.name) ? 'allow' : decide(conv, c.name, s);
   if (verdict === 'deny') throw new Error('Plan mode is active: this tool is not available.' + (who ? '' : ' Call exit_plan_mode when your plan is ready.'));
   if (!toolDefs.some((t) => t.name === c.name) && c.name !== 'exit_plan_mode') throw new Error(notEnabled(c.name, conv.mode) + savings.unknownToolHint(c.name, mcp.toolDefs()));
+  { const def = toolDefs.find((t) => t.name === c.name), bad = def && toolguard.checkArgs(c.name, c.input, def.input_schema); if (bad) throw new Error(bad); }
   { const blocked = require('./grizzywork').egressCheck(conv, c.name, c.input); if (blocked) throw new Error(blocked); }
   if (c.name === 'use_skill' && !require('./grizzywork').skillAllowed(conv, String(c.input?.id || ''))) throw new Error(`The skill "${c.input?.id}" is switched off for GrizzyWork (GrizzyWork → Plugins).`);
   if (!conv.ssh) { const refused = agents.guard(run, c, conv.cwd); if (refused) throw new Error(refused); } // the agent's own rules, before the user is asked about it
@@ -359,7 +361,7 @@ async function runSub(root, convId, sub, parentCallId, s, emit, signal) {
       const mcpDefs = access.keep(lists, mcp.toolDefs()), route = savings.routeMcp(mcpDefs, s, root);
       const baseDefs = access.keep(lists, [...tools.publicDefs(sc.mode, sc.permissionMode, s, { cwd: sc.cwd, ssh: sc.ssh, depth: sub.depth, sub: true, agentMemory: !!sub.def.memory, team: teams.hasTeamTools(sub.def.id), dismiss: teams.isLead(sub.def.id) }), ...mods.toolDefs(), ...mcp.resourceDefs(), ...savings.defs(s)]);
       const toolDefs = [...baseDefs, ...mcpDefs, ...savings.routerDefs], sendDefs = [...baseDefs, ...route.defs];
-      gs.can = new Set(toolDefs.map((t) => t.name));
+      gs.can = new Set(toolDefs.map((t) => t.name)); toolguard.setScope(convId, sub.name, sendDefs);
       const sp = buildSystemParts(s, sc, lists);
       const system = sp.stable + access.promptBlock(lists) + route.system + agents.blockFor(sub.def, root.cwd) + teams.agentBlock(sub.def.id) + llm.CACHE_BOUNDARY + sp.volatile + roster(s, sub.depth, convId) + `\n\n${REPORT_CONTRACT}\n\nYou are a delegated agent (id ${sub.id}), not the main assistant. Do the task you were given with your tools, then finish with a concise final report: what you did or found, with file paths and line numbers where relevant. Your final message is all the delegating agent sees. Other agents may message you; answer briefly.`;
       await shrinkSub(sub, s, model, convId, root.mode, signal, system, sendDefs);
@@ -454,6 +456,7 @@ async function send(convId, userText, emit, images = [], opts = {}) {
       const baseDefs = access.keep(lists, [...tools.publicDefs(conv.mode, conv.permissionMode, s, { cwd: conv.cwd, ssh: conv.ssh, agentMemory: !!(agents.get(aid)?.enabled && agents.get(aid).memory), team: teams.hasTeamTools(aid), dismiss: teams.isLead(aid) }), ...mods.toolDefs(), ...mcp.resourceDefs(), ...savings.defs(s)]);
       const toolDefs = [...baseDefs, ...mcpDefs, ...savings.routerDefs];   // everything a call may name
       const sendDefs = [...baseDefs, ...route.defs];                       // what the model is shown
+      toolguard.setScope(convId, '', sendDefs);                           // execution scope: only these may be called by name
       const sections = await mods.promptCompose(mstr0);
       const sysConv = Object.create(conv); sysConv.agentId = aid;
       const sp = buildSystemParts(s, sysConv, lists);
@@ -556,7 +559,9 @@ function ask(emit, convId, call, extra = {}) {
   return new Promise((resolve) => {
     const id = randomUUID();
     approvals.set(id, resolve);
-    emit({ type: 'approval', convId, approvalId: id, name: call.name, input: call.input, ...extra });
+    const cmd = call.name === 'bash' || call.name === 'terminal' ? call.input?.command : null; // shell calls get a plain-language reading of the command
+    let risk; if (typeof cmd === 'string') { try { risk = require('./shellrisk').scan(cmd, { background: !!call.input.background }); } catch { /* the card still shows the command */ } }
+    emit({ type: 'approval', convId, approvalId: id, name: call.name, input: call.input, ...(risk ? { risk } : {}), ...extra });
   });
 }
 // MCP elicitation (a connector asks the person a question) and sampling (a connector asks the model to write something): both show a card in the
