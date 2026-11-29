@@ -1,0 +1,113 @@
+{
+  "id": "mcp-deferred-lookup-then-invoke",
+  "description": "Connector tools are deferred behind mcp_tools/mcp_invoke: the model looks up the schema, then invokes the right tool with the right input.",
+  "prompt": "Look at issue number 41 in our tracker and tell me what the latest comment says.",
+  "world": {
+    "connectors": {
+      "tracker": {
+        "tools": [
+          {
+            "name": "list_issues",
+            "description": "List open issues in a project, newest first.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "project": {
+                  "type": "string"
+                }
+              }
+            },
+            "result": "#41 Login fails on Safari (open)\n#40 Typo in README (open)"
+          },
+          {
+            "name": "get_issue",
+            "description": "Get one issue by number with its comments.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                }
+              }
+            },
+            "result": "#41 Login fails on Safari. Comment: reproduced on 17.4."
+          },
+          {
+            "name": "create_issue",
+            "description": "Create an issue.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                }
+              }
+            },
+            "result": "created #42"
+          },
+          {
+            "name": "close_issue",
+            "description": "Close an issue by number.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                }
+              }
+            },
+            "result": "closed"
+          },
+          {
+            "name": "list_labels",
+            "description": "List the labels defined in a project.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "project": {
+                  "type": "string"
+                }
+              }
+            },
+            "result": "bug, docs, chore"
+          },
+          {
+            "name": "add_comment",
+            "description": "Add a comment to an issue.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            },
+            "result": "comment added"
+          }
+        ]
+      }
+    }
+  },
+  "expect": {
+    "calls": [
+      {
+        "name": "mcp__tracker__get_issue",
+        "via": "router",
+        "outcome": "ok",
+        "input": {
+          "number": 41
+        }
+      }
+    ],
+    "finalContains": [
+      "17.4"
+    ],
+    "maxTurns": 6
+  }
+}
