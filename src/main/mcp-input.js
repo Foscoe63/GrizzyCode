@@ -47,7 +47,7 @@ async function respond(entry, method, params, ctx) {
   if (method === 'sampling/createMessage') {
     if (!ctx) throw fail(-1, 'No one is available to approve this request');
     if ((ctx.samples = (ctx.samples || 0) + 1) > MAX_SAMPLES) throw fail(-32602, `Too many sampling requests in one call (limit ${MAX_SAMPLES})`);
-    const messages = (params?.messages || []).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: [].concat(m.content || []).map((b) => (b?.type === 'text' ? b.text : `[${b?.type || 'content'} omitted]`)).join('\n') })).filter((m) => m.content.trim());
+    const messages = (params?.messages || []).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: [].concat(m.content || []).map((b) => (b?.type === 'text' ? b.text : `[${b?.type || 'content'} omitted]`)).join('\n').slice(0, 4000) })).filter((m) => m.content.trim()); // what is sent is what the card shows: nothing past 4000 characters
     if (!messages.length) throw fail(-32602, 'messages is empty');
     const req = { system: params?.systemPrompt ? String(params.systemPrompt).slice(0, 8000) : '', messages, maxTokens: Math.min(Number(params?.maxTokens) || 1000, MAX_TOKENS) };
     const d = await ui.ask(ctx, { sample: { server: entry.name, system: req.system, messages: req.messages.map((m) => ({ role: m.role, text: m.content.slice(0, 4000) })), maxTokens: req.maxTokens } });

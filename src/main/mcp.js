@@ -14,7 +14,7 @@ const google = require('./google');
 
 const configPath = () => path.join(store.root(), 'mcp_config.json');
 const servers = new Map(); // name -> entry
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+const NAME_RE = /^(?!.*__)[A-Za-z0-9][A-Za-z0-9_-]{0,38}[A-Za-z0-9-]$|^[A-Za-z0-9]$/; // no "__" (it separates mcp__server__tool) and no trailing "_"
 const PROTOCOL = '2025-06-18'; // asked for at initialize; a server answers with the version it speaks (entry.protocol), which is what later requests carry
 
 // Built-in connectors (Google's apps) are always listed. They are not in `mcpServers`: only their user choices (disabled, tool policies) are kept, under `builtin`.
@@ -25,10 +25,14 @@ function putDef(cfg, name, d) {
   if (!isBuiltin(name)) { cfg.mcpServers ||= {}; cfg.mcpServers[name] = d; return; }
   const { builtin, ...own } = d; cfg.builtin ||= {}; if (Object.keys(own).length) cfg.builtin[name] = own; else delete cfg.builtin[name];
 }
+// A config that exists but cannot be parsed (a typo from a hand edit) is kept as mcp_config.json.corrupt before anything is written over it,
+// so the next save from the UI does not silently destroy the user's servers.
 function readConfig() {
-  try { const c = JSON.parse(fs.readFileSync(configPath(), 'utf8')); return { mcpServers: {}, ...c }; } catch { return { mcpServers: {} }; }
+  let text; try { text = fs.readFileSync(configPath(), 'utf8'); } catch { return { mcpServers: {} }; }
+  try { const c = JSON.parse(text); return { mcpServers: {}, ...c }; }
+  catch { try { fs.writeFileSync(configPath() + '.corrupt', text); } catch {} return { mcpServers: {} }; }
 }
-function writeConfig(cfg) { fs.mkdirSync(store.root(), { recursive: true }); fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2)); }
+function writeConfig(cfg) { fs.mkdirSync(store.root(), { recursive: true }); const tmp = configPath() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2)); fs.renameSync(tmp, configPath()); }
 
 // ---- PATH: apps launched from Finder get a minimal PATH, so `npx`, `uvx`, `node` would not be found ----
 let loginPath = '';
@@ -45,7 +49,7 @@ function fullPath() {
 
 // ---- validation ----
 function validate(name, def) {
-  if (!NAME_RE.test(name || '')) return 'Name must be 1–40 letters, numbers, "-" or "_", starting with a letter or number.';
+  if (!NAME_RE.test(name || '')) return 'Name must be 1–40 letters, numbers, "-" or "_" (no "__", not ending in "_"), starting with a letter or number.';
   if (isBuiltin(name)) return `“${name}” is a built-in connector.`;
   if (!def || typeof def !== 'object') return 'Missing server definition.';
   if (def.url) {
@@ -178,7 +182,7 @@ function rpc(entry, method, params, timeout = 30000, opts = {}) {
   return new Promise((resolve, reject) => {
     const id = entry.nextId++; let t, done = false;
     const finish = (fn) => (v) => { if (done) return; done = true; clearTimeout(t); opts.signal?.removeEventListener('abort', onAbort); entry.pending.delete(id); fn(v); };
-    const arm = () => { clearTimeout(t); t = setTimeout(() => { if (done) return; done = true; entry.pending.delete(id); cancelRemote(entry, id, 'timed out'); reject(new Error(method + ' timed out')); }, timeout); };
+    const arm = () => { clearTimeout(t); t = setTimeout(() => { if (done) return; if (entry.holding > 0) return arm(); /* waiting on the person, not on the server */ done = true; entry.pending.delete(id); cancelRemote(entry, id, 'timed out'); reject(new Error(method + ' timed out')); }, timeout); };
     const onAbort = () => { if (done) return; done = true; clearTimeout(t); entry.pending.delete(id); cancelRemote(entry, id, 'cancelled by the user'); reject(new Error('Cancelled')); };
     if (opts.signal?.aborted) return reject(new Error('Cancelled'));
     opts.signal?.addEventListener('abort', onAbort, { once: true });
@@ -193,8 +197,8 @@ async function notify(entry, method, params) {
   try { entry.proc.stdin.write(JSON.stringify(msg) + '\n'); } catch {}
 }
 function reply(entry, id, body) { try { entry.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\n'); } catch {} }
-// Requests and notifications a server sends us over stdio. We declare no client capabilities (no sampling, roots or elicitation), so the
-// only requests that should arrive are ping; anything else is answered "method not found" instead of leaving the server waiting.
+// Requests and notifications a server sends us over stdio. Sampling and elicitation are answered when the app can show them; roots are never
+// declared, so anything else (apart from ping) is answered "method not found" instead of leaving the server waiting.
 function onServerMessage(entry, msg) {
   if (msg.id != null && (msg.method === 'elicitation/create' || msg.method === 'sampling/createMessage')) { answerServerRequest(entry, msg, (body) => reply(entry, msg.id, body)); return; }
   if (msg.id != null) { reply(entry, msg.id, msg.method === 'ping' ? { result: {} } : { error: { code: -32601, message: `${msg.method} is not supported by this client` } }); return; }
@@ -205,7 +209,9 @@ function onServerMessage(entry, msg) {
 }
 // A request from the server in the middle of a call (legacy protocol): the person or the model answers it, then we reply on the same connection.
 function answerServerRequest(entry, msg, send) {
-  input.respond(entry, msg.method, msg.params, entry.ctx).then((result) => send({ result }), (err) => send({ error: { code: err.code || -32603, message: err.message } }));
+  entry.holding = (entry.holding || 0) + 1; // the call's timeout is paused while the person decides
+  const done = () => { entry.holding--; for (const p of entry.pending.values()) p.bump?.(); };
+  input.respond(entry, msg.method, msg.params, entry.ctx).then((result) => { done(); send({ result }); }, (err) => { done(); send({ error: { code: err.code || -32603, message: err.message } }); });
 }
 // Every page of a list method. Servers with many tools or resources send them in pages; stopping at the first page loses the rest.
 async function listAll(entry, method, key, opts = {}) {
@@ -225,7 +231,7 @@ function usableTools(entry, tools) {
 async function refreshTools(entry) { try { if (entry.status === 'running') entry.tools = usableTools(entry, await listAll(entry, 'tools/list', 'tools')); } catch {} }
 
 function makeEntry(name, def) {
-  return { name, def, kind: def.builtin ? 'builtin' : def.url ? 'http' : 'stdio', tools: [], status: 'starting', error: null, stderr: '', pending: new Map(), nextId: 1, buf: '', sessionId: null, initialized: false };
+  return { name, def, kind: def.builtin ? 'builtin' : def.url ? 'http' : 'stdio', tools: [], status: 'starting', error: null, stderr: '', pending: new Map(), nextId: 1, buf: '', sessionId: null, initialized: false, holding: 0 };
 }
 // Which era does this server speak? Try the modern handshake-free probe first. A DiscoverResult, or a recognized modern error, means modern;
 // anything else (an unknown-method error, silence, a plain HTTP 4xx) means a legacy server that needs `initialize`.
@@ -371,7 +377,14 @@ function setToolEnabled(name, tool, enabled) {
   return setToolPolicy(name, tool, enabled ? ((d.allowedTools || []).includes(tool) ? 'allow' : 'ask') : 'block');
 }
 // By full tool name (mcp__server__tool): the policy and whether the tool says it only reads.
-function lookup(fullName) { const [, server, ...rest] = String(fullName).split('__'); const e = servers.get(server); const tool = rest.join('__'); return { e, tool, t: e?.tools.find((x) => x.name === tool) }; }
+// Server names saved before "__" was banned may contain it, so the server is the longest known name that prefixes the tool name.
+function splitName(fullName) {
+  const name = String(fullName);
+  const known = [...servers.keys()].filter((n) => name.startsWith(`mcp__${n}__`)).sort((a, b) => b.length - a.length)[0];
+  if (known) return { server: known, tool: name.slice(`mcp__${known}__`.length) };
+  const [, server, ...rest] = name.split('__'); return { server, tool: rest.join('__') };
+}
+function lookup(fullName) { const { server, tool } = splitName(fullName); const e = servers.get(server); return { e, tool, t: e?.tools.find((x) => x.name === tool) }; }
 const policyOf = (fullName) => { const { e, tool } = lookup(fullName); return e ? policyIn(e.def, tool) : 'ask'; };
 const isReadOnly = (fullName) => lookup(fullName).t?.annotations?.readOnlyHint === true;
 async function restartServer(name) {
@@ -422,7 +435,7 @@ function toolDefs() {
 // What the model reads back from a tool result: text, plus a readable stand-in for every other kind of content, and structured output
 // when the server sent only that.
 function formatResult(r) {
-  if (r?.resultType === 'input_required') return 'ERROR: this server asked for more input (a multi-step request), which GrizzyCode does not support yet.';
+  if (r?.resultType === 'input_required') return 'ERROR: this server kept asking for more input and never finished.';
   const parts = (r?.content || []).map((c) => {
     if (c.type === 'text') return c.text;
     if (c.type === 'resource_link') return `[resource ${c.uri}${c.name ? ' — ' + c.name : ''}${c.description ? ': ' + String(c.description).slice(0, 200) : ''}] (read it with mcp_resources)`;
@@ -436,9 +449,9 @@ function formatResult(r) {
 }
 // One tools/call. A modern server may answer `input_required` with questions for the person or the model (inputRequests); we answer them and
 // retry the same call with the answers (and the server's requestState) until it completes. Legacy servers ask mid-call instead (see onServerMessage).
-async function callWithInput(e, params, signal, ctx, progressToken) {
+async function callWithInput(e, params, signal, ctx, progressToken, method = 'tools/call', timeout = 120000) {
   for (let round = 0; round < 8; round++) {
-    const r = await rpc(e, 'tools/call', params, 120000, { signal, progressToken });
+    const r = await rpc(e, method, params, timeout, { signal, progressToken });
     if (r?.resultType !== 'input_required') return r;
     const inputResponses = {};
     for (const [key, req] of Object.entries(r.inputRequests || {})) {
@@ -450,13 +463,13 @@ async function callWithInput(e, params, signal, ctx, progressToken) {
   throw new Error('The server kept asking for input and never finished the call.');
 }
 async function callTool(fullName, args, signal, ctx = null) {
-  const [, server, ...rest] = fullName.split('__');
+  const { server, tool } = splitName(fullName);
   const e = servers.get(server);
   if (!e || e.status !== 'running') throw new Error(`MCP server ${server} not running`);
-  if (offTools(e).includes(rest.join('__'))) throw new Error(`Tool ${rest.join('__')} is disabled in settings`);
-  if (e.kind === 'builtin') { try { return await google.callTool(server, rest.join('__'), args); } catch (err) { return 'ERROR: ' + err.message; } }
+  if (offTools(e).includes(tool)) throw new Error(`Tool ${tool} is disabled in settings`);
+  if (e.kind === 'builtin') { try { return await google.callTool(server, tool, args); } catch (err) { return 'ERROR: ' + err.message; } }
   const progressToken = 'p' + (e.nextId || 0);
-  const params = { name: rest.join('__'), arguments: args, _meta: { progressToken } };
+  const params = { name: tool, arguments: args, _meta: { progressToken } };
   const mine = ctx ? { ...ctx, samples: 0 } : null; e.ctx = mine; // who to ask when this server asks something mid-call
   let r;
   try { r = await callWithInput(e, params, signal, mine, progressToken); }
@@ -497,7 +510,7 @@ async function resources(input = {}) {
     if (!e || e.status !== 'running' || !e.hasPrompts) throw new Error(`"${input.server}" is not a running connector that serves prompts.`);
     if (input.action === 'prompts') { const l = await listAll(e, 'prompts/list', 'prompts'); return l.length ? l.map((x) => `${x.name}${(x.arguments || []).length ? ` (${x.arguments.map((a) => a.name + (a.required ? '*' : '')).join(', ')})` : ''}${x.description ? ' — ' + String(x.description).slice(0, 160) : ''}`).join('\n') : 'No prompts.'; }
     if (!input.name) throw new Error('prompt needs a name (list the prompts first).');
-    const r = await rpc(e, 'prompts/get', { name: String(input.name), arguments: input.arguments && typeof input.arguments === 'object' ? input.arguments : {} }, 60000);
+    const r = await callWithInput(e, { name: String(input.name), arguments: input.arguments && typeof input.arguments === 'object' ? input.arguments : {} }, null, null, undefined, 'prompts/get', 60000);
     return (r.messages || []).map((m) => `${m.role}: ${m.content?.type === 'text' ? m.content.text : `[${m.content?.type || 'content'}]`}`).join('\n\n') || 'Empty prompt.';
   }
   if (!e || e.status !== 'running' || !e.hasResources) throw new Error(`"${input.server}" is not a running connector that serves resources.` + (named.length ? ` Connectors with resources: ${named.join(', ')}.` : ''));
@@ -507,7 +520,7 @@ async function resources(input = {}) {
   }
   if (input.action === 'read') {
     if (!input.uri) throw new Error('read needs a uri (list the resources first).');
-    const r = await rpc(e, 'resources/read', { uri: String(input.uri) }, 60000);
+    const r = await callWithInput(e, { uri: String(input.uri) }, null, null, undefined, 'resources/read', 60000);
     return (r.contents || []).map((c) => (typeof c.text === 'string' ? c.text : `[binary ${c.mimeType || 'data'}, not shown]`)).join('\n') || 'Empty resource.';
   }
   throw new Error('action must be list or read.');

@@ -628,7 +628,7 @@ function approvalCard(ev) {
     const no = document.createElement('button'); no.type = 'button'; no.className = 'outline'; no.textContent = 'Decline'; no.onclick = () => send('decline'); row.appendChild(no);
   } else if (ev.sample) { // a connector asks the app's model to write something: show exactly what it would send
     const { server, system, messages, maxTokens } = ev.sample;
-    a.innerHTML = `<div class="what"><b>${esc(server)}</b> wants to use your model (up to ${maxTokens} tokens). It would send:<br><code>${esc([system && 'system: ' + system, ...messages.map((m) => m.role + ': ' + m.text)].filter(Boolean).join('\n').slice(0, 1500))}</code></div>`;
+    a.innerHTML = `<div class="what"><b>${esc(server)}</b> wants to use your model (up to ${maxTokens} tokens). It would send:<br><code style="display:block;max-height:220px;overflow:auto;white-space:pre-wrap">${esc([system && 'system: ' + system, ...messages.map((m) => m.role + ': ' + m.text)].filter(Boolean).join('\n'))}</code></div>`;
     btn('Allow once', 'primary', 'once'); btn('Deny', 'outline', 'deny');
   } else if (ev.secret) {
     a.innerHTML = `<div class="what">Agent needs a secret: <b>${esc(ev.input.name)}</b>${ev.input.reason ? ' — ' + esc(ev.input.reason) : ''}<br><small>Saved encrypted on this Mac. The agent never sees the value; shell commands get it as the variable ${esc(ev.input.name)}.</small></div>`;
