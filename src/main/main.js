@@ -11,6 +11,7 @@ const git = require('./git');
 const term = require('./terminal');
 const importer = require('./importer');
 const features = require('./features');
+const triggers = require('./triggers');
 const grizzywork = require('./grizzywork');
 const llm = require('./llm');
 const auth = require('./auth');
@@ -764,7 +765,7 @@ app.whenReady().then(() => {
   modsGlue.setup({ ipcMain, store, mcp, models, llm, tools: require('./tools'), logger, app, dialog, Notification, wins, showMain, focused });
   modsGlue.host.startEnabled().catch((e) => console.warn('mods failed to start:', e.message));
   grizzywork.init({ emit, broadcast: (ch, ...a) => { for (const w of wins) if (!w.isDestroyed()) w.webContents.send(ch, ...a); } });
-  features.init({ emit, broadcast: (ch, ...a) => { for (const w of wins) if (!w.isDestroyed()) w.webContents.send(ch, ...a); } }); buildMenu(); syncTray(); registerShortcut(); createMain();
+  features.init({ emit, broadcast: (ch, ...a) => { for (const w of wins) if (!w.isDestroyed()) w.webContents.send(ch, ...a); } }); buildMenu(); syncTray(); registerShortcut(); createMain(); triggers.init();
   appReady = true; { const l = pendingLink || process.argv.find((a) => a.startsWith(shell_.SCHEME + '://')); pendingLink = null; if (l) handleLink(l); }
   mcp.startAll().catch(() => {});
   const purge = () => { try { dataops.purgeOld(store.getSettings().retentionDays); } catch {} }; purge(); setInterval(purge, 6 * 3600 * 1000);
@@ -782,5 +783,5 @@ app.whenReady().then(() => {
   }, 15000);
   app.on('activate', () => { if (!wins.size) createMain(); else showMain(); });
 });
-app.on('will-quit', () => { bgtasks.stopAll(); features.stop(); term.killAll(); modsGlue.host.stopAll(); globalShortcut.unregisterAll(); mcp.stopAll(); try { require('./mlx').stopServer(); } catch {} });
+app.on('will-quit', () => { bgtasks.stopAll(); features.stop(); triggers.stop(); term.killAll(); modsGlue.host.stopAll(); globalShortcut.unregisterAll(); mcp.stopAll(); try { require('./mlx').stopServer(); } catch {} });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' || !store.getSettings().runInTray) app.quit(); });

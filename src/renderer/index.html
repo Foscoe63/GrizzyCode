@@ -224,6 +224,7 @@
 
     <section data-pane="usage" hidden><h2>Usage</h2>
       <p class="hint" style="margin:0 0 14px">Token usage on this computer across Chat and Code, as reported by your providers.</p>
+      <div class="row"><div><b>Monthly spend limit (USD)</b><p>Stops new runs once the estimated cost for the month reaches this amount. Only models whose provider reports a price count; models on this Mac cost nothing. 0 means no limit.</p></div><input type="number" data-s="monthlyLimitUSD" data-t="float" min="0" step="1" style="width:90px"></div>
       <div class="usage-top"><div class="seg" id="usageRange"><button type="button" data-v="7">7 days</button><button type="button" data-v="30" class="on">30 days</button><button type="button" data-v="90">90 days</button></div></div>
       <div id="usageBody"></div><div class="pg-actions"><button class="outline" id="usageClear" type="button">Reset usage statistics</button></div></section>
 
@@ -252,6 +253,9 @@
       <div class="row"><div><b>Create and edit files</b><p>The <code>write_file</code> and <code>edit_file</code> tools.</p></div><input type="checkbox" class="switch" data-s="capEdit"></div>
       <h3>Computer</h3>
       <div class="row"><div><b>Control other Mac apps</b><p>Lets code sessions see and drive apps you approve one by one (screenshots, clicks, typing). Needs Screen Recording and Accessibility permission. Browsers are look-only and terminals are click-only. Off by default.</p></div><input type="checkbox" class="switch" data-s="capComputer"></div>
+      <div class="row"><div><b>Use Mac apps</b><p>Lets the model read Reminders, Calendar, Contacts, Notes and unread Mail subjects, and see what Music is playing. Changes (adding a reminder or event, creating a note, controlling Music) ask first. macOS asks for each app's permission the first time. Off by default.</p></div><input type="checkbox" class="switch" data-s="capMacApps"></div>
+      <h3>Local webhooks</h3>
+      <div class="row"><div><b>Let scripts start scheduled tasks</b><p>Opens a port on this Mac only (127.0.0.1:8771) so a script can start a scheduled task set to <i>Webhook</i> with <code>curl -X POST -H "Authorization: Bearer $(cat ~/.GrizzyCode/data/webhook-token)" http://127.0.0.1:8771/schedules/&lt;task name&gt;/trigger</code>. The request body reaches the model as untrusted data. Off by default.</p></div><input type="checkbox" class="switch" data-s="webhooksEnabled"></div>
       <h3>Network</h3>
       <div class="row"><div><b>Fetch web pages</b><p>Lets the model read public http(s) pages and APIs, in chat and code. Local and private network addresses are always blocked, and each fetch asks for approval unless you allow it.</p></div><input type="checkbox" class="switch" data-s="capWeb"></div>
     </section>
