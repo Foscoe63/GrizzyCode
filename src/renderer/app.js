@@ -645,6 +645,11 @@ function approvalCard(ev) {
   } else {
     const brief = ev.input.command || ev.input.path || JSON.stringify(ev.input).slice(0, 140);
     a.innerHTML = `<div class="what">${ev.agent ? `<b>${esc(ev.agent)}</b> wants to use ` : 'Allow '}<b>${esc(ev.name.replace(/^mcp__/, ''))}</b>? <code>${esc(String(brief))}</code></div>`;
+    if (ev.risk) { // what kind of action, and the risk signals the command carries (a reading aid; the person decides)
+      const r = document.createElement('div'); r.className = 'risk';
+      r.innerHTML = `<b>${esc(ev.risk.label)}</b>` + ev.risk.findings.map((f) => `<div class="sig ${esc(f.signal)}" title="${esc(f.detail)}"><b>${esc(f.title)}</b> — ${esc(f.detail)}</div>`).join('') + (ev.risk.cleanSummary ? `<div class="clean">${esc(ev.risk.cleanSummary)}</div>` : '');
+      a.appendChild(r);
+    }
     btn('Allow once', 'primary', 'once'); btn('Allow for this session', 'outline', 'session'); btn('Deny', 'outline', 'deny');
   }
   a.appendChild(row); (lastHolder || bubble('assistant')).appendChild(a); typing(false);
