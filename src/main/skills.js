@@ -21,13 +21,38 @@ function parse(file) {
 // skill cannot shadow an installed one (the installed skill wins on an id clash, so a cloned repo cannot swap out your own skill).
 const projectDirs = (cwd) => (cwd ? [path.join(cwd, '.grizzycode', 'skills'), path.join(cwd, '.agents', 'skills')] : []);
 const SAFE_ID = /^[\w][\w.-]{0,63}$/;
+// Agent Skills spec (agentskills.io): name 1-64 chars of lowercase letters, digits and hyphens, matching the folder; description 1-1024
+// chars; SKILL.md best kept under 500 lines with detail in references/. Problems are warnings, never a reason to hide a skill.
+function check(dirName, meta, body) {
+  const w = [];
+  if (meta.name && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(meta.name)) w.push('name should be lowercase letters, digits and single hyphens');
+  if (meta.name && meta.name.length > 64) w.push('name is longer than 64 characters');
+  if (meta.name && meta.name !== dirName) w.push('name does not match the folder name');
+  if (!meta.description) w.push('no description: the model cannot tell when to use it'); else if (meta.description.length > 1024) w.push('description is longer than 1024 characters');
+  if (meta.compatibility && meta.compatibility.length > 500) w.push('compatibility is longer than 500 characters');
+  if (body.split('\n').length > 500) w.push('SKILL.md is over 500 lines: move detail into references/');
+  return w;
+}
+// Files that ship beside SKILL.md (references/, scripts/, assets/), relative paths, so the model can ask for one by name.
+function filesOf(dirPath) {
+  const out = [];
+  const walk = (d, depth) => {
+    let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      if (out.length >= 60 || e.name.startsWith('.')) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) { if (depth < 2) walk(full, depth + 1); } else if (e.isFile() && !(depth === 0 && e.name === 'SKILL.md')) out.push(path.relative(dirPath, full));
+    }
+  };
+  walk(dirPath, 0); return out;
+}
 function scan(root, extra) {
   const out = [];
   let names; try { names = fs.readdirSync(root); } catch { return out; }
   for (const d of names) {
     const f = path.join(root, d, 'SKILL.md');
     if (!SAFE_ID.test(d) || !fs.existsSync(f)) continue;
-    try { const { meta } = parse(f); out.push({ id: d, name: meta.name || d, description: meta.description || '', path: f, ...extra }); } catch {}
+    try { const { meta, body } = parse(f); out.push({ id: d, name: meta.name || d, description: meta.description || '', path: f, license: meta.license || '', compatibility: meta.compatibility || '', allowedTools: meta['allowed-tools'] ? String(meta['allowed-tools']).split(/\s+/).filter(Boolean) : [], warnings: check(d, meta, body), ...extra }); } catch {}
   }
   return out;
 }
@@ -63,12 +88,29 @@ function seedBundled() {
   fs.writeFileSync(marker, JSON.stringify(seeded));
 }
 
-function read(id, cwd) {
+// The folder of an installed or project skill, or null.
+function folderOf(id, cwd) {
   const base = path.basename(String(id));
-  const installed = path.join(dir(), base, 'SKILL.md');
-  if (fs.existsSync(installed)) return parse(installed).body;
-  if (SAFE_ID.test(base)) for (const root of projectDirs(cwd)) { const f = path.join(root, base, 'SKILL.md'); if (fs.existsSync(f)) return parse(f).body; }
-  return parse(installed).body; // same error as before for an unknown id
+  const installed = path.join(dir(), base);
+  if (fs.existsSync(path.join(installed, 'SKILL.md'))) return installed;
+  if (SAFE_ID.test(base)) for (const root of projectDirs(cwd)) { const f = path.join(root, base); if (fs.existsSync(path.join(f, 'SKILL.md'))) return f; }
+  return null;
+}
+// use_skill: the skill's instructions, or (with `file`) one file from beside it. Progressive disclosure: SKILL.md says which files to open.
+function read(id, cwd, file) {
+  const folder = folderOf(id, cwd);
+  if (!folder) return parse(path.join(dir(), path.basename(String(id)), 'SKILL.md')).body; // same error as before for an unknown id
+  if (file) {
+    const target = path.resolve(folder, String(file));
+    if (target !== folder && !target.startsWith(folder + path.sep)) throw new Error('That file is outside the skill folder.');
+    let real; try { real = fs.realpathSync(target); } catch { throw new Error(`No file "${file}" in this skill. Files: ${filesOf(folder).join(', ') || 'none'}.`); }
+    const realRoot = fs.realpathSync(folder); if (!real.startsWith(realRoot + path.sep)) throw new Error('That file is outside the skill folder.'); // a symlink must not lead out
+    const st = fs.statSync(real); if (!st.isFile()) throw new Error('Not a file.');
+    if (st.size > 200 * 1024) throw new Error(`File is ${(st.size / 1024).toFixed(0)} KB; skill files are limited to 200 KB.`);
+    return fs.readFileSync(real, 'utf8');
+  }
+  const { meta, body } = parse(path.join(folder, 'SKILL.md')), files = filesOf(folder);
+  return body + (meta['allowed-tools'] ? `\n\n[This skill expects these tools: ${meta['allowed-tools']}. Using them still needs the usual permissions.]` : '') + (files.length ? `\n\n[Files in this skill; read one with use_skill id "${path.basename(String(id))}" and file "<path>": ${files.join(', ')}]` : '');
 }
 
 function importBundle(file) {

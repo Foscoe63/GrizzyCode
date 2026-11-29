@@ -34,3 +34,32 @@ test('syntax diagnostics', async () => {
   fs.writeFileSync(f, 'const = ;'); assert.match(await lsp.diagnose(f, os.tmpdir()), /1 error/);
   fs.writeFileSync(f, 'const a = 1;'); assert.strictEqual(await lsp.diagnose(f, os.tmpdir()), ''); fs.rmSync(f);
 });
+
+test('MCP client: pagination, cancellation, result formatting', async () => {
+  const mcp = require('../src/main/mcp'), fs = require('fs'), os = require('os'), path = require('path');
+  const log = path.join(os.tmpdir(), 'mock-mcp-' + process.pid + '.log');
+  const def = { command: process.execPath, args: [path.join(__dirname, 'fixtures/mock-mcp.js')], env: { MOCK_LOG: log } };
+  const t = await mcp.testServer(def);
+  assert.deepStrictEqual(t.tools.map((x) => x.name), ['one', 'slow', 'structured', 'two']); // both pages
+  const r = await mcp.saveServer({ name: 'mock', def }); assert.ok(r.ok);
+  assert.match(await mcp.callTool('mcp__mock__one', {}), /\[resource file:\/\/\/x/);
+  const ac = new AbortController(); const p = mcp.callTool('mcp__mock__slow', {}, ac.signal);
+  setTimeout(() => ac.abort(), 200);
+  await assert.rejects(p, /Cancelled/);
+  await new Promise((r2) => setTimeout(r2, 300));
+  assert.match(fs.readFileSync(log, 'utf8'), /^cancelled:/); // the server was told
+  await mcp.removeServer('mock'); mcp.stopAll();
+});
+
+test('skills: validation warnings, files listed, file reads stay inside the folder', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), skills = require('../src/main/skills');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-sk-')); const d = path.join(root, '.agents', 'skills', 'demo');
+  fs.mkdirSync(path.join(d, 'references'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'SKILL.md'), '---\nname: Demo_Skill\ndescription: Does a demo\nallowed-tools: Read Bash\n---\nBody');
+  fs.writeFileSync(path.join(d, 'references', 'a.md'), 'REF');
+  const k = skills.list(root).find((x) => x.id === 'demo');
+  assert.ok(k.warnings.some((w) => /lowercase/.test(w))); assert.deepStrictEqual(k.allowedTools, ['Read', 'Bash']);
+  assert.match(skills.read('demo', root), /references[\\/]a\.md/);
+  assert.strictEqual(skills.read('demo', root, 'references/a.md'), 'REF');
+  assert.throws(() => skills.read('demo', root, '../../../../etc/hosts'), /outside/);
+});
