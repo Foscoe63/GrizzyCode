@@ -38,8 +38,8 @@ const defs = [
 ];
 const planTool = { name: 'exit_plan_mode', description: 'In plan mode: present your finished implementation plan (markdown) for the user to approve. Call this when the plan is ready instead of making changes.', risky: false,
   input_schema: { type: 'object', properties: { plan: { type: 'string' } }, required: ['plan'] } };
-const skillTool = { name: 'use_skill', description: 'Load the full instructions of an installed skill by id.', risky: false,
-  input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } };
+const skillTool = { name: 'use_skill', description: 'Load the full instructions of an installed skill by id. The result lists any files that ship with the skill (references, scripts, templates); pass "file" to read one of them.', risky: false,
+  input_schema: { type: 'object', properties: { id: { type: 'string' }, file: { type: 'string', description: 'Path of a file inside the skill, as listed in its instructions' } }, required: ['id'] } };
 
 const webTool = { name: 'web_fetch', kind: 'exec', description: 'Fetch a public web page or API (http/https) and return its text. Private and local addresses are blocked.', risky: true,
   input_schema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } };
@@ -52,7 +52,7 @@ const memoryTool = { name: 'save_memory', kind: 'read', description: 'Save one s
 // Execution lives in agent.js; both are 'read' kind because the agent's own tool calls are what get approved.
 const MAX_AGENT_DEPTH = 2; // the main agent is depth 0; an agent at depth >= 2 cannot delegate further
 const delegateTool = { name: 'delegate_agent', kind: 'read', description: 'Hand a self-contained task to another agent (see the agent list in the system prompt). It works independently with its own context and tools and returns a final report plus an agent id. Several delegate_agent calls in one turn run in parallel. Give it everything it needs: it cannot see this conversation.', risky: false,
-  input_schema: { type: 'object', properties: { agent: { type: 'string', description: 'Agent id or name' }, task: { type: 'string', description: 'Complete instructions for the task and what to report back' }, background: { type: 'boolean', description: 'Return immediately and receive the report later as a <background-result> message. Use when you have non-overlapping work to do meanwhile. Main agent only. Never give two agents the same file.' } }, required: ['agent', 'task'] } };
+  input_schema: { type: 'object', properties: { agent: { type: 'string', description: 'Agent id or name' }, task: { type: 'string', description: 'Complete instructions for the task and what to report back' }, isolate: { type: 'boolean', description: 'Work in a separate git worktree and branch so it cannot overwrite your files or another agent\'s (the changes are reported, never merged automatically)' }, background: { type: 'boolean', description: 'Return immediately and receive the report later as a <background-result> message. Use when you have non-overlapping work to do meanwhile. Main agent only. Never give two agents the same file.' } }, required: ['agent', 'task'] } };
 const messageTool = { name: 'message_agent', kind: 'read', description: 'Send a message to an agent started earlier (by its id) and get its reply. Use it to ask follow-ups, correct course, or pass one agent\'s findings to another. An agent that is busy cannot be messaged.', risky: false,
   input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Agent id returned by delegate_agent' }, message: { type: 'string' }, background: { type: 'boolean', description: 'Return immediately; the reply arrives later as a <background-result> message. Main agent only.' } }, required: ['id', 'message'] } };
 const AGENT_TOOLS = [delegateTool.name, messageTool.name];
@@ -261,7 +261,7 @@ function run(name, input, cwd, signal, ssh, ctx = {}) {
     case 'todo_write': return setTodos(input.todos, ctx);
     case 'web_search': return webSearch(input.query, signal);
     case 'computer': return computer.run(input, ctx, signal);
-    case 'use_skill': return skills.read(input.id, ssh ? '' : cwd);
+    case 'use_skill': return skills.read(input.id, ssh ? '' : cwd, input.file);
     case 'save_memory': { const r = memory.add(input.text, 'model'); return r.error || (r.duplicate ? 'Already remembered.' : 'Saved to memory.'); }
     case 'web_fetch': return webFetch(input.url, signal);
     default: throw new Error('Unknown tool ' + name);
