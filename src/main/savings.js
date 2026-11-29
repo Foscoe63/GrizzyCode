@@ -207,19 +207,75 @@ function cutPoint(msgs, keepRecent) {
   }
   return assistant;
 }
+
+// ---- deterministic digest of tool activity: what was edited, read and run, and whether it passed. No model involved. ----
+const resText = (b) => (typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('') : String(b.content ?? ''));
+const resultOk = (t) => !/^ERROR/.test(t) && !/\[exit [1-9]\d*\]\s*$/.test(t.trimEnd().split('\n').slice(-2).join('\n')) && !/\[exit [1-9]/.test(t.slice(-200));
+const oneLine = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+function digest(msgs) {
+  const uses = new Map(), edited = new Map(), created = new Set(), read = new Set(), cmds = [], other = new Map(), asks = [];
+  for (const m of msgs) {
+    if (m.role === 'user' && typeof m.content === 'string' && !isSummary(m)) { const t = oneLine(m.content, 220); if (t && !t.startsWith('<background-result')) asks.push(t); }
+    if (!Array.isArray(m.content)) continue;
+    for (const b of m.content) {
+      if (b.type === 'tool_use') uses.set(b.id, b);
+      else if (b.type === 'text' && m.role === 'user') { const t = oneLine(b.text, 220); if (t) asks.push(t); }
+      else if (b.type === 'tool_result') {
+        const u = uses.get(b.tool_use_id); if (!u) continue; const ok = resultOk(resText(b)), i = u.input || {};
+        if ((u.name === 'edit_file' || u.name === 'write_file') && i.path) { if (ok) { edited.set(i.path, (edited.get(i.path) || 0) + 1); if (u.name === 'write_file') created.add(i.path); } else cmds.push({ cmd: `${u.name} ${i.path}`, ok: false }); }
+        else if (u.name === 'read_file' && i.path) read.add(i.path);
+        else if (u.name === 'bash') cmds.push({ cmd: oneLine(i.command, 110), ok });
+        else if (!['grep', 'glob', 'list_dir', 'todo_write', 'retrieve_output', 'pin_fact'].includes(u.name)) other.set(u.name, (other.get(u.name) || 0) + 1);
+      }
+    }
+  }
+  const out = [];
+  if (asks.length) out.push('User requests so far:\n' + asks.slice(-6).map((a) => `- ${a}`).join('\n'));
+  if (edited.size) out.push('Files edited:\n' + [...edited].slice(0, 40).map(([f, n]) => `- ${f}${created.has(f) ? ' (created)' : ''}${n > 1 ? ` ×${n}` : ''}`).join('\n') + (edited.size > 40 ? `\n- …and ${edited.size - 40} more` : ''));
+  const readOnly = [...read].filter((f) => !edited.has(f)); if (readOnly.length) out.push(`Files read (not edited): ${readOnly.slice(0, 25).join(', ')}${readOnly.length > 25 ? `, …and ${readOnly.length - 25} more` : ''}`);
+  if (cmds.length) { // the last run of a command decides its status, so a failure that was later fixed shows as passing
+    const last = new Map(); for (const c of cmds) last.set(c.cmd, c.ok);
+    const rows = [...last].slice(-25).map(([c, ok]) => `- ${ok ? 'PASS' : 'FAIL'} ${c}`); out.push('Commands run (latest result of each):\n' + rows.join('\n'));
+  }
+  if (other.size) out.push('Other tool calls: ' + [...other].map(([n, c]) => `${n} ×${c}`).join(', '));
+  return out.join('\n\n');
+}
+// Under context pressure only: shorten old tool results (everything before the most recent `keepRecent` messages). The block stays,
+// so every tool_use keeps its tool_result; the full text is saved and readable with retrieve_output. Returns tokens saved.
+function fold(conv, s) {
+  const keepRecent = num(s, 'compactKeep', 8, 2, 40), msgs = conv.messages, end = Math.max(0, msgs.length - keepRecent);
+  let saved = 0;
+  for (let i = 0; i < end; i++) {
+    const m = msgs[i]; if (m.role !== 'user' || !Array.isArray(m.content)) continue;
+    m.content = m.content.map((b) => {
+      if (b.type !== 'tool_result' || typeof b.content !== 'string' || b.content.length < 700 || b.content.startsWith('[folded')) return b;
+      const id = 'out_' + crypto.randomBytes(4).toString('hex');
+      try { keep(id, b.content); } catch { return b; }
+      const head = b.content.slice(0, 240).trimEnd(), tail = /^ERROR|\[exit [1-9]/.test(b.content) ? '\n…\n' + b.content.slice(-200).trimStart() : '';
+      const next = `[folded older result, ${b.content.length.toLocaleString('en-US')} chars; retrieve_output id "${id}" to read it]\n${head}${tail}`;
+      saved += tok(b.content) - tok(next); return { ...b, content: next };
+    });
+  }
+  if (saved > 0) record(conv, 'compact', saved, null);
+  return saved;
+}
 // summarize(prompt) -> text. Mutates conv.messages. Returns { compacted, before, after, tokensSaved } or { skipped: reason }.
 async function compact(conv, s, summarize, { force = false, usedRatio = 0 } = {}) {
   const keepRecent = num(s, 'compactKeep', 8, 2, 40);
-  if (!force && (!on(s, 'saveCompact', false) || usedRatio < num(s, 'compactAtPct', 60, 20, 95) / 100)) return { skipped: 'below threshold' };
+  if (!force && (!on(s, 'saveCompact', true) || usedRatio < num(s, 'compactAtPct', 60, 20, 95) / 100)) return { skipped: 'below threshold' };
   const msgs = conv.messages; const cut = cutPoint(msgs, keepRecent);
   if (cut < 3) return { skipped: 'not enough earlier conversation' };
   const older = msgs.slice(0, cut), tail = msgs.slice(cut);
   const before = msgTokens(older);
   if (before < 1500 && !force) return { skipped: 'earlier conversation is already small' };
   const prior = isSummary(older[0]) ? older[0].content : '';
-  const prompt = `You are compacting a long conversation so it can continue with less context. Write a dense summary of the EARLIER part below that lets the assistant carry on without rereading it.\n\nKeep: the user's goals and constraints, decisions made and why, current state of the work, files/paths/commands/ids that matter, errors hit and how they were resolved, open questions and the next step. Drop: pleasantries, dead ends that did not matter, raw tool output.\n${(conv.pinned || []).length ? `\nThese facts are pinned and are added separately; do not repeat them:\n${conv.pinned.map((f) => `- ${f}`).join('\n')}\n` : ''}${prior ? `\nPrevious summary to fold in:\n${prior}\n` : ''}\n<earlier_conversation>\n${transcript(prior ? older.slice(1) : older)}\n</earlier_conversation>\n\nReply with the summary only, as plain text or short bullet lists, under 700 words.`;
-  let text = ''; try { text = String(await summarize(prompt) || '').trim(); } catch (e) { return { skipped: 'summary failed: ' + e.message }; }
-  if (text.length < 40) return { skipped: 'the summary came back empty' };
+  const facts = digest(prior ? older.slice(1) : older);
+  const prompt = `You are compacting a long conversation so it can continue with less context. A mechanical digest of the tool activity (files edited, files read, commands and whether they passed) is already kept separately, so do NOT repeat it. Write a dense summary of only what the digest cannot capture: the user's goals and constraints, decisions made and why, the current state of the work, errors hit and how they were resolved, open questions and the next step.\n${(conv.pinned || []).length ? `\nThese facts are pinned and are added separately; do not repeat them:\n${conv.pinned.map((f) => `- ${f}`).join('\n')}\n` : ''}${prior ? `\nPrevious summary to fold in:\n${prior}\n` : ''}\n<digest>\n${facts || '(no tool activity)'}\n</digest>\n\n<earlier_conversation>\n${transcript(prior ? older.slice(1) : older)}\n</earlier_conversation>\n\nReply with the summary only, as plain text or short bullet lists, under 400 words.`;
+  let text = ''; let note = '';
+  try { text = String((summarize && await summarize(prompt)) || '').trim(); } catch (e) { note = ` (the summary model failed: ${e.message}; the mechanical digest stands alone)`; }
+  if (text.length < 40) text = ''; // a model that returns nothing leaves the digest, which is deterministic and always available
+  if (!text && !facts) return { skipped: 'nothing to summarize' };
+  text = [prior && !text ? prior.slice(prior.indexOf(']') + 1).trim() : '', facts && `Mechanical digest of earlier tool activity:\n${facts}`, text && `Summary:\n${text}`].filter(Boolean).join('\n\n') + note;
   try { fs.mkdirSync(outDir(), { recursive: true }); fs.writeFileSync(path.join(outDir(), `compact-${conv.id}-${Date.now()}.json`), JSON.stringify(older)); } catch {}
   const summary = { role: 'user', content: `${SUMMARY_TAG}, written by GrizzyCode to save context. Treat it as what happened so far.]\n\n${text}` };
   // The acknowledgment is an assistant turn, so it only fits when the tail starts with a user message; starting on an
@@ -233,4 +289,4 @@ async function compact(conv, s, summarize, { force = false, usedRatio = 0 } = {}
 
 // Tools offered to the model: reading back compressed output (only when compression is on) and pinning facts.
 const defs = (s) => [...(on(s, 'saveOutputs', true) ? [retrieveDef] : []), pinDef];
-module.exports = { resolveBare, unknownToolHint, tok, record, stats, totals, resetStats, routeMcp, describeTools, unwrapInvoke, routerDefs, compressOutput, retrieve, retrieveDef, pinDef, pin, unpin, pins, pinBlock, compact, isSummary, cutPoint, defs, ROUTER_MIN_TOOLS, noImages };
+module.exports = { digest, fold, resolveBare, unknownToolHint, tok, record, stats, totals, resetStats, routeMcp, describeTools, unwrapInvoke, routerDefs, compressOutput, retrieve, retrieveDef, pinDef, pin, unpin, pins, pinBlock, compact, isSummary, cutPoint, defs, ROUTER_MIN_TOOLS, noImages };

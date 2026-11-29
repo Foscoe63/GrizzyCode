@@ -18,6 +18,8 @@ const hooks = require('./hooks');
 const reviewer = require('./reviewer');
 const artifacts = require('./artifacts');
 const savings = require('./savings');
+const repair = require('./repair');
+const lsp = require('./lsp');
 const checkpoints = require('./checkpoints');
 const path = require('path');
 const os = require('os');
@@ -97,7 +99,7 @@ const RETRYABLE = /^API (429|503|529)\b|overloaded|rate.?limit/i;
 const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
 async function streamRetry(s, cfg, req, onText, signal, say, delays = [20000, 45000, 90000]) {
   for (let i = 0; ; i++) {
-    try { return await llm.stream(cfg, req, onText, signal); }
+    try { return repair.normalizeResponse(await llm.stream(cfg, req, onText, signal), req.tools || []); } // names, argument keys and tool calls written as text are repaired here, for every loop
     catch (e) {
       if (s.autoResume === false || signal.aborted || i >= delays.length || !RETRYABLE.test(e.message)) throw e;
       say(`Rate limited — retrying in ${Math.round(delays[i] / 1000)}s (attempt ${i + 1} of ${delays.length}).`);
@@ -209,7 +211,10 @@ async function execTool(conv, convId, c, toolDefs, s, emit, signal, who = '', li
   const hk = !conv.ssh && !mods.isModTool(c.name) ? await hooks.run('PreToolUse', c.name, c.input, conv.cwd, signal, undefined, c.id) : {};
   if (hk.block) throw new Error(hk.block);
   const ctx = { convId, setTodos: (list) => { conv.todos = list; patchConversation(convId, { todos: list }); emit({ type: 'todos', convId, todos: list }); }, addFollowup: (t, d) => { if (!t.trim()) return null; const l = store.getConversation(convId); (l.backlog ||= []).push({ id: randomUUID(), title: t, detail: d, at: Date.now(), done: false }); store.saveConversation(l); conv.backlog = l.backlog; emit({ type: 'backlog', convId }); return { title: t }; } };
-  const out = mods.isModTool(c.name) ? await mods.callModTool(c.name, c.input, c.id) : await mods.toolCall(c.name, c.input, c.id, () => (c.name.startsWith('mcp__') ? mcp.callTool(c.name, c.input) : tools.run(c.name, c.input, conv.cwd, signal, conv.ssh, ctx)));
+  let out = mods.isModTool(c.name) ? await mods.callModTool(c.name, c.input, c.id) : await mods.toolCall(c.name, c.input, c.id, () => (c.name.startsWith('mcp__') ? mcp.callTool(c.name, c.input) : tools.run(c.name, c.input, conv.cwd, signal, conv.ssh, ctx)));
+  if (s.lspDiagnostics !== false && !conv.ssh && (c.name === 'write_file' || c.name === 'edit_file') && c.input?.path && !/^ERROR/.test(String(out))) { // diagnostics after each edit, so mistakes surface on the next step instead of at the end
+    const dg = await lsp.diagnose(path.resolve(conv.cwd || os.homedir(), c.input.path), conv.cwd || os.homedir()); if (dg) out = String(out) + '\n\n' + dg;
+  }
   if (!conv.ssh && !/^ERROR/.test(String(out))) agents.noteCall(run, c, conv.cwd);
   if (!conv.ssh && !mods.isModTool(c.name)) { const post = await hooks.run('PostToolUse', c.name, c.input, conv.cwd, signal, out, c.id); if (post.note) return String(out) + '\n\n[hook] ' + post.note; }
   if (s.autoOpenFiles && !conv.ssh && (c.name === 'write_file' || c.name === 'edit_file') && !/^ERROR/.test(String(out))) { try { require('electron').shell.openPath(require('path').resolve(conv.cwd || '.', c.input.path)); } catch {} }
@@ -417,7 +422,7 @@ async function send(convId, userText, emit, images = [], opts = {}) {
       const sysConv = Object.create(conv); sysConv.agentId = aid;
       const sp = buildSystemParts(s, sysConv, lists);
       const system = sp.stable + teams.agentBlock(aid) + (troute ? troute.block : '') + access.promptBlock(lists) + route.system + llm.CACHE_BOUNDARY + sp.volatile + roster(s, 0, convId) + sections.map((x) => '\n\n' + x.text).join('');
-      if (s.saveCompact) { // fold old turns into a summary when the context is getting full
+      if (s.saveCompact !== false) { // fold old turns into a summary when the context is getting full
         try { const r0 = models.route(s, mstr0); if (r0.baseUrl && !models.contextWindow(s, mstr0)) await providers.fetchModels(providers.get(models.canon(s, mstr0).split(':')[0], s), r0.apiKey, {}); } catch {} // learn a local model's loaded context size
         const r1 = models.route(s, mstr0), win = (await providers.loadedCtx(r1.baseUrl, models.canon(s, mstr0).replace(/^[a-z0-9-]+:/, ''))) || models.contextWindow(s, mstr0) || null; // what LM Studio has loaded now, else the model's listed size
         if (conv.ctx) conv.ctx.max = win;
@@ -426,7 +431,11 @@ async function send(convId, userText, emit, images = [], opts = {}) {
         // a session well past its window could read as barely a fifth full.
         const est = savings.tok(savings.noImages([system, ...conv.messages, ...sendDefs])) + 1000;
         const ratio = Math.max(conv.ctx?.used || 0, est) / (win || 200000);
-        const r = await savings.compact(conv, s, summarizer(s, mstr0, convId, conv.mode, ac.signal), { usedRatio: ratio });
+        const atPct = (Number(s.compactAtPct) || 60) / 100; let ratio2 = ratio;
+        if (ratio >= atPct * 0.8) { // pressure: shorten old tool results first (free, no model call); summarize only if that was not enough
+          const saved = savings.fold(conv, s); if (saved > 0) { ratio2 = ratio - saved / (win || 200000); store.saveConversation(conv); emit({ type: 'info', convId, text: `Folded older tool results (about ${saved.toLocaleString('en-US')} tokens saved).` }); }
+        }
+        const r = ratio2 >= atPct ? await savings.compact(conv, s, summarizer(s, mstr0, convId, conv.mode, ac.signal), { usedRatio: ratio2 }) : { skipped: 'below threshold' };
         if (r.compacted) { checkpoints.drop(convId); conv.ctx = null; store.saveConversation(conv); emit({ type: 'info', convId, text: `Compacted ${r.compacted} earlier messages into a summary (about ${r.tokensSaved.toLocaleString('en-US')} tokens saved). Pinned facts were kept.` }); }
       }
       let res, llmErr = null;
