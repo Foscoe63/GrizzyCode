@@ -166,3 +166,13 @@ test('a connector saved with "__" in its name (before it was banned) still group
     assert.match(String(await mcp.callTool('mcp__old__srv__one', {})), /./);
   } finally { const c = mcp.readConfig(); delete c.mcpServers['old__srv']; mcp.writeConfig(c); mcp.stopAll(); }
 });
+
+test('legacy server: two calls at once are asked one at a time, each question going to its own conversation', async () => {
+  const seen = []; let open = 0, most = 0;
+  input.setUI({ ask: async (ctx, p) => { open++; most = Math.max(most, open); seen.push(ctx.convId); await new Promise((r) => setTimeout(r, 60)); open--; return { action: 'accept', content: { name: 'Ada' } }; }, complete: async () => ({ text: 'x' }) });
+  assert.ok((await mcp.saveServer({ name: 'leg3', def: { command: process.execPath, args: [mock], env: { MOCK_LOG: path.join(os.tmpdir(), 'mock-leg3.log') } } })).ok);
+  const [a, b] = await Promise.all([mcp.callTool('mcp__leg3__ask', {}, null, { convId: 'c1', emit() {} }), mcp.callTool('mcp__leg3__ask', {}, null, { convId: 'c2', emit() {} })]);
+  assert.match(a, /answered:/); assert.match(b, /answered:/);
+  assert.deepStrictEqual(seen.sort(), ['c1', 'c2']); assert.strictEqual(most, 1, 'never asked two at once');
+  await mcp.removeServer('leg3'); input.setUI(null);
+});

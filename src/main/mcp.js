@@ -470,7 +470,14 @@ async function callTool(fullName, args, signal, ctx = null) {
   if (e.kind === 'builtin') { try { return await google.callTool(server, tool, args); } catch (err) { return 'ERROR: ' + err.message; } }
   const progressToken = 'p' + (e.nextId || 0);
   const params = { name: tool, arguments: args, _meta: { progressToken } };
-  const mine = ctx ? { ...ctx, samples: 0 } : null; e.ctx = mine; // who to ask when this server asks something mid-call
+  const mine = ctx ? { ...ctx, samples: 0 } : null;
+  // A legacy server's mid-call question names no call, so the answer goes to whichever conversation owns e.ctx. With two calls to one server in
+  // flight that would be a guess, so legacy calls that can be asked something run one at a time per server. (Modern servers tag every question
+  // with its call, and are not serialised.)
+  const serial = !e.modern && !!mine && Object.keys(input.capabilities()).length > 0;
+  let release = () => {};
+  if (serial) { const prev = e.callChain || Promise.resolve(); let open; e.callChain = new Promise((r) => (open = r)); release = () => open(); await prev.catch(() => {}); if (signal?.aborted) { release(); throw new Error('Cancelled'); } }
+  e.ctx = mine; // who to ask when this server asks something mid-call
   let r;
   try { r = await callWithInput(e, params, signal, mine, progressToken); }
   catch (err) {
@@ -480,7 +487,7 @@ async function callTool(fullName, args, signal, ctx = null) {
     }
     if (/unknown tool|not found|invalid params/i.test(err.message)) await refreshTools(e);
     throw err;
-  } finally { if (e.ctx === mine) e.ctx = null; }
+  } finally { if (e.ctx === mine) e.ctx = null; release(); }
   return formatResult(r);
 }
 
