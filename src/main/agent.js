@@ -211,7 +211,7 @@ async function execTool(conv, convId, c, toolDefs, s, emit, signal, who = '', li
   const hk = !conv.ssh && !mods.isModTool(c.name) ? await hooks.run('PreToolUse', c.name, c.input, conv.cwd, signal, undefined, c.id) : {};
   if (hk.block) throw new Error(hk.block);
   const ctx = { convId, setTodos: (list) => { conv.todos = list; patchConversation(convId, { todos: list }); emit({ type: 'todos', convId, todos: list }); }, addFollowup: (t, d) => { if (!t.trim()) return null; const l = store.getConversation(convId); (l.backlog ||= []).push({ id: randomUUID(), title: t, detail: d, at: Date.now(), done: false }); store.saveConversation(l); conv.backlog = l.backlog; emit({ type: 'backlog', convId }); return { title: t }; } };
-  let out = mods.isModTool(c.name) ? await mods.callModTool(c.name, c.input, c.id) : await mods.toolCall(c.name, c.input, c.id, () => (c.name.startsWith('mcp__') ? mcp.callTool(c.name, c.input, signal) : tools.run(c.name, c.input, conv.cwd, signal, conv.ssh, ctx)));
+  let out = mods.isModTool(c.name) ? await mods.callModTool(c.name, c.input, c.id) : await mods.toolCall(c.name, c.input, c.id, () => (c.name.startsWith('mcp__') ? mcp.callTool(c.name, c.input, signal, { convId, emit }) : tools.run(c.name, c.input, conv.cwd, signal, conv.ssh, ctx)));
   if (s.lspDiagnostics !== false && !conv.ssh && (c.name === 'write_file' || c.name === 'edit_file') && c.input?.path && !/^ERROR/.test(String(out))) { // diagnostics after each edit, so mistakes surface on the next step instead of at the end
     const dg = await lsp.diagnose(path.resolve(conv.cwd || os.homedir(), c.input.path), conv.cwd || os.homedir()); if (dg) out = String(out) + '\n\n' + dg;
   }
@@ -559,6 +559,18 @@ function ask(emit, convId, call, extra = {}) {
     emit({ type: 'approval', convId, approvalId: id, name: call.name, input: call.input, ...extra });
   });
 }
+// MCP elicitation (a connector asks the person a question) and sampling (a connector asks the model to write something): both show a card in the
+// conversation; sampling runs only after the person allows it, on the conversation's own model, with no tools.
+require('./mcp-input').setUI({
+  ask: (ctx, payload) => ask(ctx.emit, ctx.convId, { name: 'mcp', input: {} }, payload),
+  complete: async (ctx, req) => {
+    const s = store.getSettings({ reveal: true }); const conv = store.getConversation(ctx.convId);
+    const model = (s.compactModel && String(s.compactModel).trim()) || conv.model || s.model;
+    const res = await llm.stream({ ...s, ...models.route(s, model), maxTokens: req.maxTokens }, { system: req.system, messages: req.messages, tools: [] }, () => {}, AbortSignal.timeout(120000));
+    store.addUsage(res.usage, { model: models.canon(s, model), mode: conv.mode, conv: ctx.convId, price: models.priceOf(s, model) });
+    return { text: res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''), model: models.canon(s, model), stopReason: res.stop === 'max_tokens' || res.stop === 'length' ? 'maxTokens' : 'endTurn' };
+  },
+});
 const answer = (id, decision) => { if (acp.answer(id, decision)) return; approvals.get(id)?.(decision); approvals.delete(id); };
 const stop = (convId) => { acp.stop(convId); active.get(convId)?.abort(); for (const [id, r] of approvals) { r('deny'); approvals.delete(id); } };
 const isRunning = (convId) => active.has(convId) || acp.isRunning(convId);
