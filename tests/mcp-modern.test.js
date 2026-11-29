@@ -150,3 +150,19 @@ test('sampling: what is sent is what the card shows (nothing past 4000 character
   assert.strictEqual(sent.messages[0].content.length, 4000);
   input.setUI(null);
 });
+
+test('a connector saved with "__" in its name (before it was banned) still groups, lists and runs', async () => {
+  const savings = require('../src/main/savings');
+  const cfg = mcp.readConfig(); cfg.mcpServers['old__srv'] = { command: process.execPath, args: [mock], env: { MOCK_LOG: path.join(os.tmpdir(), 'mock-old.log'), MOCK_MODE: 'modern' } }; mcp.writeConfig(cfg);
+  await mcp.startAll();
+  try {
+    const defs = mcp.toolDefs().filter((d) => d.name.startsWith('mcp__old__srv__'));
+    assert.ok(defs.length, 'its tools are offered');
+    assert.deepStrictEqual(mcp.splitName(defs[0].name), { server: 'old__srv', tool: defs[0].name.slice('mcp__old__srv__'.length) });
+    const listed = savings.describeTools(mcp.toolDefs(), { server: 'old__srv' });
+    assert.match(listed, /^old__srv__one: /m); // grouped under the whole name, not under "old"
+    assert.ok(!/no connector named/.test(listed));
+    assert.strictEqual(savings.unwrapInvoke({ name: 'mcp_invoke', input: { tool: 'old__srv__one', input: {} } }, mcp.toolDefs()).name, 'mcp__old__srv__one');
+    assert.match(String(await mcp.callTool('mcp__old__srv__one', {})), /./);
+  } finally { const c = mcp.readConfig(); delete c.mcpServers['old__srv']; mcp.writeConfig(c); mcp.stopAll(); }
+});

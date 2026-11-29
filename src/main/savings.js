@@ -33,7 +33,8 @@ const routerDefs = [
   { name: 'mcp_invoke', description: 'Call a connector tool by its name from the catalog (for example "github__list_issues" or "mcp__github__list_issues") with its input object.',
     input_schema: { type: 'object', properties: { tool: { type: 'string' }, input: { type: 'object' } }, required: ['tool'] } },
 ];
-const split = (full) => { const [, server, ...rest] = String(full).split('__'); return { server, tool: rest.join('__') }; };
+// mcp__server__tool -> { server, tool }. mcp.js knows the running servers, so a connector saved before "__" was banned in names ("old__srv") still splits correctly.
+const split = (full) => require('./mcp').splitName(full);
 function catalog(mcpDefs) {
   const by = new Map();
   for (const d of mcpDefs) { const { server, tool } = split(d.name); (by.get(server) || by.set(server, []).get(server)).push([tool, String(d.description || '').replace(/^\[[^\]]*\]\s*/, '').replace(/\s+/g, ' ').slice(0, 70)]); }
