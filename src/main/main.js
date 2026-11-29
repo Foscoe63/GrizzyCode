@@ -440,6 +440,10 @@ function ipc() {
   h('mcp:toolToggle', (name, tool, on) => mcp.setToolEnabled(name, tool, on));
   h('mcp:signIn', async (name) => { const r = await mcp.signIn(name, { open: (u) => shell.openExternal(u) }); const w = focused(); if (w && r.ok) { w.show(); w.focus(); } return r; });
   h('mcp:signOut', (name) => mcp.signOut(name));
+  // The vault: the renderer sees names, never values.
+  h('vault:list', () => require('./secrets').names());
+  h('vault:save', (name, value) => { const sec = require('./secrets'), n = String(name || '').trim().toUpperCase(); if (!sec.isValidName(n)) return { error: 'Use upper-case letters, digits and underscores, starting with a letter (for example GITHUB_TOKEN).' }; if (!value) return { error: 'Enter a value.' }; return sec.save(n, value) ? { names: sec.names() } : { error: 'Could not save.' }; });
+  h('vault:remove', (name) => { const sec = require('./secrets'); sec.remove(String(name || '')); return sec.names(); });
   h('mcp:cancelSignIn', (name) => mcp.cancelSignIn(name));
   h('google:client', () => mcp.google.client());
   h('google:setClient', (p) => mcp.google.setClient(p));

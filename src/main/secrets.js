@@ -31,4 +31,13 @@ function redact(text, list) {
   return out;
 }
 
-module.exports = { isValidName, names, has, save, remove, env, redact };
+// ${secret:NAME} (or ${vault:NAME}) in a connector's env value or header becomes the saved value, so a token lives in the vault and
+// the connector's config file only names it. A name that is not saved is left as typed and reported by missing(), never blanked.
+const REF = /\$\{(?:secret|vault):([A-Z][A-Z0-9_]{1,63})\}/g;
+const refs = (text) => [...new Set([...String(text == null ? '' : text).matchAll(REF)].map((m) => m[1]))];
+const expand = (text) => String(text == null ? '' : text).replace(REF, (whole, n) => value(n) ?? whole);
+const expandMap = (obj) => { const out = {}; for (const [k, v] of Object.entries(obj || {})) out[k] = typeof v === 'string' ? expand(v) : v; return out; };
+// Names a connector definition refers to that are not saved.
+const missing = (def) => [...new Set([...Object.values(def?.env || {}), ...Object.values(def?.headers || {})].flatMap((v) => refs(v)))].filter((n) => !has(n));
+
+module.exports = { isValidName, names, has, save, remove, env, redact, refs, expand, expandMap, missing };
