@@ -365,6 +365,10 @@
         <div class="mcp-grid"></div>
       </div>
       <div id="mcpList"></div>
+      <h3 style="margin-top:18px">Credentials</h3>
+      <p class="hint" style="margin-top:0">Save a token once, then use <code>${secret:NAME}</code> in a connector's headers or environment. Values are sealed on this Mac and never shown again; Code sessions see <code>$NAME</code> in shell commands but never the value.</p>
+      <div id="vaultList"></div>
+      <div class="pg-actions"><input id="vaultName" placeholder="NAME (e.g. GITHUB_TOKEN)" spellcheck="false" autocomplete="off"><input id="vaultValue" type="password" placeholder="Value" autocomplete="off"><button class="outline" id="vaultAdd" type="button">Save</button><span class="hint" id="vaultMsg"></span></div>
       <details id="mcpAdv"><summary>Edit as JSON</summary>
         <textarea id="mcpCfg" rows="10" spellcheck="false"></textarea><div class="pg-actions"><button class="outline" id="mcpSave" type="button">Save JSON</button><span class="hint" id="mcpJsonMsg"></span></div></details>
     </section>

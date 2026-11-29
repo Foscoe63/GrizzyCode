@@ -1015,7 +1015,14 @@ async function refreshMcp(list) {
   renderMcpQuickAdd();
   if (typeof renderCustomizeConnectors === 'function') renderCustomizeConnectors();
 }
-const renderMcp = () => refreshMcp();
+async function renderVault(names) {
+  names ||= await gc.vault.list(); const box = $('vaultList'); box.innerHTML = '';
+  if (!names.length) box.innerHTML = '<p class="hint">No saved credentials.</p>';
+  for (const n of names) { const r = document.createElement('div'); r.className = 'mcard'; r.innerHTML = `<div class="mhead"><b>${esc(n)}</b><span class="mbadge">saved</span><span class="spacer"></span><code class="hint">\${secret:${esc(n)}}</code></div><div class="mact"></div>`;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'outline'; b.textContent = 'Remove'; b.onclick = async () => { if (await gc.confirm(`Remove ${n}?`, 'Connectors that refer to it will stop authenticating.', 'Remove')) renderVault(await gc.vault.remove(n)); }; r.querySelector('.mact').appendChild(b); box.appendChild(r); }
+}
+$('vaultAdd').onclick = async () => { const r = await gc.vault.save($('vaultName').value, $('vaultValue').value); $('vaultMsg').textContent = r.error || 'Saved'; if (!r.error) { $('vaultName').value = ''; $('vaultValue').value = ''; renderVault(r.names); } };
+const renderMcp = () => { renderVault(); return refreshMcp(); };
 // Built-in Google connectors: the user's own OAuth client (Client ID + Secret), then one browser sign-in for all five apps.
 const gmsg = (t, ok) => { $('gMsg').textContent = t; $('gMsg').className = 'mmsg ' + (ok === true ? 'ok' : ok === false ? 'bad' : ''); };
 async function openGoogleDialog() {

@@ -70,7 +70,7 @@ function pushStderr(entry, d) {
 function startStdio(entry, def) {
   let proc;
   try {
-    proc = spawn(def.command, def.args || [], { env: { ...process.env, PATH: fullPath(), ...(def.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], cwd: def.cwd || undefined });
+    proc = spawn(def.command, def.args || [], { env: { ...process.env, PATH: fullPath(), ...require('./secrets').expandMap(def.env) }, stdio: ['pipe', 'pipe', 'pipe'], cwd: def.cwd || undefined });
   } catch (e) { entry.status = 'error'; entry.error = String(e); return false; }
   entry.proc = proc;
   const failPending = (err) => { for (const p of entry.pending.values()) p.reject(err); entry.pending.clear(); };
@@ -104,7 +104,7 @@ function startStdio(entry, def) {
 const clientInfo = () => ({ name: 'GrizzyCode', version: require('electron').app?.getVersion?.() || '0' });
 async function httpHeaders(entry, msg) {
   const def = entry.def;
-  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(def.headers || {}) };
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...require('./secrets').expandMap(def.headers) };
   const own = Object.keys(def.headers || {}).some((k) => k.toLowerCase() === 'authorization'); // a header the user typed wins over OAuth
   if (!own) { const b = await mcpauth.bearer(entry.name, def); if (b) headers.authorization = b; }
   if (entry.modern) Object.assign(headers, modern.requestHeaders(msg, (entry.tools || []).find((t) => t.name === msg.params?.name)));
@@ -297,7 +297,7 @@ function startServer(name, def, { register = true } = {}) {
 function stopEntry(e) {
   try { e.proc?.kill(); } catch {}
   try { e.listenAbort?.abort(); } catch {}
-  if (e.kind === 'http' && !e.modern && e.sessionId) fetch(e.def.url, { method: 'DELETE', headers: { 'mcp-session-id': e.sessionId, ...(e.def.headers || {}) }, signal: AbortSignal.timeout(3000) }).catch(() => {});
+  if (e.kind === 'http' && !e.modern && e.sessionId) fetch(e.def.url, { method: 'DELETE', headers: { 'mcp-session-id': e.sessionId, ...require('./secrets').expandMap(e.def.headers) }, signal: AbortSignal.timeout(3000) }).catch(() => {});
 }
 
 async function startAll() {
