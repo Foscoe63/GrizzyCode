@@ -1,0 +1,9 @@
+{
+  "_comment": "Floors for `npm run evals -- --fail-on-floor`. suitePassRates: minimum pass rate per suite directory, over scoreable rows (passed / (passed+failed+errored); skipped rows are excluded). Suites not listed are unaffected, and a listed suite that did not run is skipped, so the flag is safe on every run. These run against a model, so floors below 1.0 allow for model flake; raise a floor once a model has held it for several runs.",
+  "suitePassRates": {
+    "McpDeferred": 0.75,
+    "McpElicitation": 0.75,
+    "McpRefusal": 0.75,
+    "ShellReview": 0.75
+  }
+}
