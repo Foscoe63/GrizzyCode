@@ -128,6 +128,10 @@ async function httpSend(entry, msg, timeout, retried = false, signal = null) {
   if (msg.id == null) { if (!res.ok && res.status !== 202) throw new Error(`HTTP ${res.status}`); return null; }
   if (res.status === 401 && !own && !retried && mcpauth.signedIn(entry.name, def) && await mcpauth.refresh(entry.name)) return httpSend(entry, msg, timeout, true, signal); // the token went stale: refresh once and retry
   if (res.status === 401 && !own) { const e = new Error('Sign-in required'); e.authRequired = true; throw e; }
+  if (res.status === 403 && !own && mcpauth.signedIn(entry.name, def) && /error="?insufficient_scope/.test(res.headers.get('www-authenticate') || '')) { // the server wants more permissions than were granted: remember them for the next sign-in
+    mcpauth.noteRequiredScope(entry.name, def, (/scope="([^"]+)"/.exec(res.headers.get('www-authenticate')) || [])[1] || '');
+    const e = new Error('This connector needs permissions you have not granted yet. Sign in again in its settings to approve them.'); e.authRequired = true; throw e;
+  }
   if (!res.ok) throw await httpError(res, own);
   let reply;
   if ((res.headers.get('content-type') || '').includes('text/event-stream')) {
@@ -337,7 +341,7 @@ async function saveServer({ name, def, oldName }) {
   if (!clean.disabled) await startServer(name, clean).ready;
   return { ok: true, servers: list() };
 }
-async function removeServer(name) { if (isBuiltin(name)) return list(); const cfg = readConfig(); delete (cfg.mcpServers || {})[name]; writeConfig(cfg); stopServer(name); mcpauth.remove(name); return list(); }
+async function removeServer(name) { if (isBuiltin(name)) return list(); const cfg = readConfig(); delete (cfg.mcpServers || {})[name]; writeConfig(cfg); stopServer(name); await mcpauth.revoke(name); mcpauth.forget(name); return list(); }
 // OAuth sign-in / sign-out for a remote connector (`open` shows the authorization page in the browser).
 async function signIn(name, opts) {
   if (isBuiltin(name)) { // one Google sign-in covers every built-in Google connector
@@ -351,7 +355,7 @@ async function signIn(name, opts) {
 async function restartBuiltins() { const cfg = readConfig(); await Promise.all(builtinNames().map(async (n) => { stopServer(n); const d = defOf(cfg, n); if (!d.disabled) await startServer(n, d).ready; })); }
 async function signOut(name) {
   if (isBuiltin(name)) { await google.signOut(); await restartBuiltins(); return list(); }
-  mcpauth.remove(name); const d = readConfig().mcpServers?.[name]; if (d && !d.disabled) { stopServer(name); await startServer(name, d).ready; } return list(); }
+  await mcpauth.revoke(name); const d = readConfig().mcpServers?.[name]; if (d && !d.disabled) { stopServer(name); await startServer(name, d).ready; } return list(); }
 async function setDisabled(name, disabled) {
   const cfg = readConfig(); const d = defOf(cfg, name); if (!d) return list();
   if (disabled) d.disabled = true; else delete d.disabled;
