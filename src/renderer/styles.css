@@ -478,3 +478,4 @@ body.rzing{cursor:col-resize;user-select:none}body.rzing #side{transition:none}
 .sgrp>summary{display:flex;align-items:center;gap:8px;margin:0;padding:8px 0;color:var(--text)}
 .sgrp.drop{outline:2px dashed var(--line-strong);background:var(--hover)}
 .sgrp .sk{cursor:grab}.sgrp .sk:last-child{border-bottom:0}.sg-empty{margin:4px 0 8px}.sg-x{padding:2px 8px;font-size:12px}
+.approve .risk{margin:6px 0 10px;font-size:12px;display:grid;gap:3px}.approve .risk .sig{color:var(--warn,#b45309)}.approve .risk .sig.uncheckable{color:var(--danger,#dc2626);font-weight:600}.approve .risk .clean{opacity:.7}
