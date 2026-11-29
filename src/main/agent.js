@@ -327,7 +327,7 @@ async function runSub(root, convId, sub, parentCallId, s, emit, signal) {
       gs.can = new Set(toolDefs.map((t) => t.name));
       const sp = buildSystemParts(s, sc, lists);
       const system = sp.stable + access.promptBlock(lists) + route.system + agents.blockFor(sub.def, root.cwd) + teams.agentBlock(sub.def.id) + llm.CACHE_BOUNDARY + sp.volatile + roster(s, sub.depth, convId) + `\n\nYou are a delegated agent (id ${sub.id}), not the main assistant. Do the task you were given with your tools, then finish with a concise final report: what you did or found, with file paths and line numbers where relevant. Your final message is all the delegating agent sees. Other agents may message you; answer briefly.`;
-      const res = await llm.stream({ ...s, ...models.route(s, model), effort: sub.def.effort || root.effort }, { system, messages: sub.messages, tools: sendDefs }, () => {}, signal);
+      const res = await streamRetry(s, { ...s, ...models.route(s, model), effort: sub.def.effort || root.effort }, { system, messages: sub.messages, tools: sendDefs }, () => {}, signal, () => {}); // same repair and rate-limit retry as the main loop
       const u = res.usage, cu = root.usage || {};
       root.usage = { in: (cu.in || 0) + u.in, out: (cu.out || 0) + u.out, cr: (cu.cr || 0) + (u.cr || 0), cw: (cu.cw || 0) + (u.cw || 0) };
       store.addUsage(u, { model: models.canon(s, model), mode: root.mode, conv: convId, price: models.priceOf(s, model), dept: teams.deptFor(sub.def.id) });
