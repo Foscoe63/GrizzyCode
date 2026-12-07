@@ -15,6 +15,7 @@ const RAW = [
   ['gruvbox-light', 'Gruvbox Light', 'light', '#fbf1c7', '#f9f5d7', '#ebdbb2', '#3c3836', '#665c54', '#928374', '#d5c4a1', '#d65d0e', '#282828', '#ebdbb2', '#79740e', '#9d0006', '#b57614'],
   ['rose-pine-dawn', 'Rosé Pine Dawn', 'light', '#faf4ed', '#fffaf3', '#f2e9e1', '#575279', '#797593', '#9893a5', '#dfdad9', '#d7827e', '#26233a', '#e0def4', '#286983', '#b4637a', '#ea9d34'],
   ['paper', 'Paper', 'light', '#f4ecd8', '#fbf5e6', '#ebe1c8', '#433422', '#6b5a43', '#8f7f66', '#dccfb0', '#b5532a', '#2b2418', '#f0e6cf', '#4d7c2f', '#a8322d', '#8a6d1a'],
+  ['gruvbox-radiant-light', 'Gruvbox Radiant Light', 'light', '#fefbf9', '#ffffff', '#faf5f1', '#25211e', '#68625e', '#8d8884', '#e5e2e0', '#9d5300', '#faf5f1', '#25211e', '#298646', '#cc272e', '#98801f'],
   ['noir-gold-light', 'Noir Gold Light', 'light', '#fcf8ee', '#fefbf4', '#f6f0df', '#2a241b', '#5c5340', '#766b52', '#ccbe94', '#7a5a16', '#f9f4e6', '#2a241b', '#1e9e3c', '#cd2054', '#98801f'],
   ['github-dark', 'GitHub Dark', 'dark', '#0d1117', '#161b22', '#010409', '#e6edf3', '#9198a1', '#6e7681', '#30363d', '#2f81f7', '#010409', '#e6edf3', '#3fb950', '#f85149', '#d29922'],
   ['solarized-dark', 'Solarized Dark', 'dark', '#002b36', '#073642', '#00212b', '#9fb0b0', '#839496', '#586e75', '#0f4553', '#2aa198', '#001f27', '#93a1a1', '#859900', '#dc322f', '#b58900'],
@@ -29,6 +30,8 @@ const RAW = [
   ['forest', 'Forest', 'dark', '#1b241f', '#243029', '#151c18', '#dbe7de', '#9db3a3', '#6e8576', '#2f3d35', '#7fb685', '#111712', '#dbe7de', '#7fb685', '#e07a7a', '#d4b86a'],
   ['ocean', 'Ocean', 'dark', '#0f1b2a', '#172638', '#0a131e', '#d6e4f5', '#9bb0c8', '#64798f', '#223449', '#38bdf8', '#08111b', '#d6e4f5', '#4ade80', '#fb7185', '#fbbf24'],
   ['noir-gold', 'Noir Gold', 'dark', '#0d0b09', '#1d1913', '#15120e', '#f8f1df', '#d6cbae', '#968c6e', '#463b27', '#d9b45b', '#110e0c', '#f8f1df', '#4fd27a', '#ff6b8f', '#d6b84a'],
+  ['gruvbox-radiant-medium', 'Gruvbox Radiant Medium', 'dark', '#362b23', '#483a2f', '#3d3128', '#f3f1f0', '#a7a4a1', '#777472', '#4a4039', '#e6964f', '#2d231b', '#f3f1f0', '#62c37a', '#f75d59', '#d6b84a'],
+  ['gruvbox-radiant', 'Gruvbox Radiant Dark', 'dark', '#19120d', '#291f18', '#201811', '#eeeceb', '#95918f', '#656360', '#2e2723', '#df8f48', '#110b06', '#eeeceb', '#5bbd74', '#ed5350', '#d6b84a'],
   ['midnight', 'Midnight (OLED)', 'dark', '#000000', '#111111', '#000000', '#e8e8e8', '#a0a0a0', '#6b6b6b', '#232323', '#d97757', '#0a0a0a', '#e8e8e8', '#4fd27a', '#ff6b8f', '#d6b84a'],
 ];
 
