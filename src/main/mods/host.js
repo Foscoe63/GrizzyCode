@@ -278,6 +278,13 @@ class ModHost {
       case 'ui.close': { const id = String(a[0]?.id || ''); const had = this.panes.delete(id); if (had) this.raiseAll('ui.close', { id, origin: 'plugin' }); this.dirty(); return; }
       case 'ui.panes': return [...this.panes].map(([id, p]) => ({ id, title: p.title, isShown: true, isFocused: false, isPlaced: true }));
       case 'ui.scroll': case 'ui.focus': case 'ui.copy': case 'ui.view': case 'ui.blit': return {};
+      // prompt.*: hand text back to the app's composer. submit sends it as the user's next message, fill only places it there.
+      case 'prompt.submit': case 'prompt.fill': {
+        const text = String(a[0]?.text ?? (typeof a[0] === 'string' ? a[0] : '') ?? '');
+        if (!text.trim()) return { isSent: false, reason: 'empty' };
+        this.env.push(k === 'prompt.submit' ? 'mods:sendPrompt' : 'mods:prefill', { convId: this.session.convId, text });
+        return { isSent: true };
+      }
       case 'ui.selection': return undefined;
       // session
       case 'session.id': return this.session.convId || 'grizzycode';
