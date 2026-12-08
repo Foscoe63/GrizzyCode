@@ -1,5 +1,7 @@
 // Run with: npx electron scripts/ui-check.js   (drives the Projects page in a hidden window against an in-memory fake `gc`)
 const { app, BrowserWindow } = require('electron');
+// An uncaught error must fail the run: without this Electron stays open and CI hangs.
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.error('FAIL', e); app.exit(1); });
 const path = require('path');
 let failed = 0;
 const assert = (c, m) => { if (!c) { failed++; console.error('FAIL', m); return; } console.log('ok  ', m); };
