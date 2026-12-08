@@ -946,6 +946,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'store' }, async ($) => { await $.store.set('k', { n: 1 }); return { text: JSON.stringify(await $.store.get('k')) + JSON.stringify(await $.store.keys()) } })
   on('command.run', { command: 'sandbox' }, async () => { const out: string[] = []; try { out.push(typeof (globalThis as any).process, typeof (globalThis as any).require); } catch {} try { out.push(String(new Function('return 1')())) } catch (err) { out.push('nofunc') } return { text: out.join(',') } })
   on('command.run', { command: 'clock' }, async ($) => { let n = 0; const t = $.clock.every(30, () => { n++ }); await $.clock.sleep(150); t.cancel(); const at = n; await $.clock.sleep(100); return { text: 'ticks=' + (at >= 2 ? 'ok' : at) + ' stopped=' + (n === at) } })
+  on('command.run', { command: 'handback' }, async ($) => { const sent = await $.prompt.submit({ text: 'do the thing', asUser: true }); const filled = await $.prompt.fill({ text: 'half a thought' }); return { text: 'sent=' + sent.isSent + ' filled=' + filled.isSent } })
   on('tool.call', { tool: 'mcp__mod-a__echo' }, async ($, e) => ({ result: 'echo:' + (e as any).text }))
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const { Box, Text, Button } = $.ui.resolve(e)
@@ -975,6 +976,13 @@ export const register: Register = (on, options) => {
   const ps = await modHost.promptSubmit('hello');
   assert(ps.text === 'hello [B] [A]' || ps.text === 'hello [A] [B]', 'mods: prompt.submit chains through both mods; the failing hook with .catch is skipped (' + ps.text + ')');
   assert((await modHost.commandRun('mod-a', 'hi', 'there')).text === 'hello there conv1', 'mods: command.run reaches the mod’s hook with args, and $.session.id() is the current chat');
+  {
+    const pushed2 = []; const pushPrev = modHost.env.push;
+    modHost.env.push = (ch, p2) => pushed2.push([ch, p2]);
+    const hb = await modHost.commandRun('mod-a', 'handback', '');
+    modHost.env.push = pushPrev;
+    assert(hb.text === 'sent=true filled=true' && pushed2.some(([c, p2]) => c === 'mods:sendPrompt' && p2.text === 'do the thing' && p2.convId === 'conv1') && pushed2.some(([c, p2]) => c === 'mods:prefill' && p2.text === 'half a thought'), 'mods: $.prompt.submit and $.prompt.fill hand the text back to the app (mods:sendPrompt / mods:prefill) | ' + hb.text + ' ' + JSON.stringify(pushed2));
+  }
   assert((await modHost.commandRun('mod-a', 'nothing', '')).text.includes('No mod handled'), 'mods: an unhandled command gets a clear default answer');
   const statusRes = (await modHost.commandRun('mod-a', 'status', '')).text;
   assert(statusRes === 'count=5 msgs=3 tool=Read ctx=10', 'mods: atoms (read/update) persist in $.state; $.session.messages maps GrizzyCode tools to Claude names | got ' + statusRes);
