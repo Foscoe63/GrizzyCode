@@ -1,5 +1,7 @@
 // Run with: npx electron scripts/check.js   (headless smoke test against a mock Anthropic API)
 const { app } = require('electron');
+// An uncaught error must fail the run: without this Electron stays open and CI hangs.
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.error('FAIL', e); app.exit(1); });
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
