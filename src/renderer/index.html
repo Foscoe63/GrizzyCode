@@ -460,25 +460,36 @@
   <div id="pdMsg" class="mmsg"></div>
   <div class="foot" style="padding:14px 0 0;display:flex;gap:8px;justify-content:flex-end"><button id="pdCancel" class="outline" type="button">Cancel</button><button id="pdSave" class="primary" type="button">Add provider</button></div></div></dialog>
 <dialog id="agDlg"><div class="body" style="padding:20px 24px"><h2 id="agTitle">New agent</h2>
-  <div class="fld"><label>Name<input id="agName" maxlength="40" autocomplete="off"></label></div>
-  <div class="fld"><label>Icon <span class="hint">an emoji</span><input id="agIcon" maxlength="4" style="width:80px" autocomplete="off"></label></div>
-  <div class="fld"><label>Description<input id="agDesc" maxlength="200" autocomplete="off"></label></div>
-  <div class="fld"><label>Instructions <span class="hint">added to the system prompt</span><textarea id="agInstr" rows="6" maxlength="12000" placeholder="e.g. Act as a security auditor. Look for injection and auth flaws…"></textarea></label></div>
-  <div class="fld"><label>Model <span class="hint">leave blank to use the current model</span><input id="agModelSearch" type="search" placeholder="Search models…" spellcheck="false" autocomplete="off" style="margin-bottom:6px"><select id="agModel"></select></label></div>
-  <div class="fld"><label>Permission mode <span class="hint">applied when you pick this agent in a code session</span><select id="agMode"><option value="">Keep current</option><option value="default">Ask permissions</option><option value="acceptEdits">Accept edits</option><option value="plan">Plan mode</option></select></label></div>
-  <div class="fld"><label>Connectors <span class="hint">which connectors this agent can use</span><select id="agConnMode"><option value="all">All connectors</option><option value="selected">Only the ones I pick</option></select></label><div id="agConnList" class="agpick" hidden></div></div>
-  <div class="fld"><label>Skills <span class="hint">which installed skills this agent sees; every skill listed costs prompt tokens each turn</span><select id="agSkillMode"><option value="all">All skills</option><option value="selected">Only the ones I pick</option></select></label><div id="agSkillList" class="agpick" hidden></div></div>
-  <div class="fld"><label>Built-in tools <span class="hint">which tools this agent can use; file and shell tools only work in Code mode</span><select id="agToolMode"><option value="all">All tools</option><option value="selected">Only the ones I pick</option></select></label><div id="agToolList" class="agpick" hidden></div></div>
-  <div class="fld"><label>Reasoning effort <span class="hint">extended thinking for this agent (models without it ignore this)</span><select id="agEffort"><option value="">Keep current</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
-  <div class="fld"><label>Step budget <span class="hint">most model turns per run; Settings → Claude Code sets the overall cap</span><input id="agSteps" type="number" min="1" max="100" style="width:90px" placeholder="auto"></label></div>
-  <div class="fld"><label>Rules on tool calls <span class="hint">a call that breaks one is refused</span></label><div id="agGuardList" class="agpick" style="flex-direction:column"></div></div>
-  <div class="fld"><label>Completion checks <span class="hint">the run cannot finish until each passes; GrizzyCode checks them against the tool calls it saw</span></label><div id="agGateList" class="agpick" style="flex-direction:column"></div></div>
-  <div class="fld"><label>Report format <span class="hint">what the final message must contain</span><textarea id="agReport" rows="3" maxlength="1000" placeholder="e.g. Finish with the files you changed, how you verified, and what is left."></textarea></label></div>
-  <div class="row" style="padding:6px 0"><div><b>Remember across conversations</b><p>The agent keeps short notes (conventions, commands that work, pitfalls) for each project and sees them next time. It saves them itself with <code>agent_note</code>; you can review and delete them here.</p></div><input type="checkbox" class="switch" id="agMem"></div>
-  <div id="agNotes"></div>
-  <div class="fld"><label>Folders <span class="hint">one per line; file tools stay inside them, and the shell is turned off. Leave empty for no limit</span><textarea id="agPaths" rows="3" placeholder="e.g. ~/Projects/site&#10;docs" autocomplete="off" spellcheck="false"></textarea></label></div>
-  <div class="fld"><label>Where it works <span class="hint">a GrizzyWork-only agent is hidden from chat, Code and delegation everywhere else</span><select id="agScope"><option value="all">Everywhere</option><option value="grizzywork">GrizzyWork only</option></select></label></div>
-  <div class="row" style="padding:6px 0"><div><b>Enabled</b><p>Disabled agents are hidden from the picker.</p></div><input type="checkbox" class="switch" id="agOn"></div>
+  <details class="agsec" data-sec="basics" open><summary>Basics</summary>
+    <div class="fld"><label>Name<input id="agName" maxlength="40" autocomplete="off"></label></div>
+    <div class="fld"><label>Icon <span class="hint">an emoji</span><input id="agIcon" maxlength="4" style="width:80px" autocomplete="off"></label></div>
+    <div class="fld"><label>Description<input id="agDesc" maxlength="200" autocomplete="off"></label></div>
+    <div class="fld"><label>Instructions <span class="hint">added to the system prompt</span><textarea id="agInstr" rows="6" maxlength="12000" placeholder="e.g. Act as a security auditor. Look for injection and auth flaws…"></textarea></label></div>
+    <div class="fld"><label>Where it works <span class="hint">a GrizzyWork-only agent is hidden from chat, Code and delegation everywhere else</span><select id="agScope"><option value="all">Everywhere</option><option value="grizzywork">GrizzyWork only</option></select></label></div>
+    <div class="row" style="padding:6px 0"><div><b>Enabled</b><p>Disabled agents are hidden from the picker.</p></div><input type="checkbox" class="switch" id="agOn"></div>
+  </details>
+  <details class="agsec" data-sec="model" open><summary>Model and limits</summary>
+    <div class="fld"><label>Model <span class="hint">leave blank to use the current model</span><input id="agModelSearch" type="search" placeholder="Search models…" spellcheck="false" autocomplete="off" style="margin-bottom:6px"><select id="agModel"></select></label></div>
+    <div class="fld"><label>Reasoning effort <span class="hint">extended thinking for this agent (models without it ignore this)</span><select id="agEffort"><option value="">Keep current</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
+    <div class="fld"><label>Step budget <span class="hint">most model turns per run; Settings → Claude Code sets the overall cap</span><input id="agSteps" type="number" min="1" max="100" style="width:90px" placeholder="auto"></label></div>
+  </details>
+  <details class="agsec" data-sec="access" open><summary>Access</summary>
+    <div class="fld"><label>Permission mode <span class="hint">applied when you pick this agent in a code session</span><select id="agMode"><option value="">Keep current</option><option value="default">Ask permissions</option><option value="acceptEdits">Accept edits</option><option value="plan">Plan mode</option></select></label></div>
+    <div class="fld"><label>Connectors <span class="hint">which connectors this agent can use</span><select id="agConnMode"><option value="all">All connectors</option><option value="selected">Only the ones I pick</option></select></label><div id="agConnList" class="agpick" hidden></div></div>
+    <div class="fld"><label>Skills <span class="hint">which installed skills this agent sees; every skill listed costs prompt tokens each turn</span><select id="agSkillMode"><option value="all">All skills</option><option value="selected">Only the ones I pick</option></select></label><div id="agSkillList" class="agpick" hidden></div></div>
+    <div class="fld"><label>Built-in tools <span class="hint">which tools this agent can use; file and shell tools only work in Code mode</span><select id="agToolMode"><option value="all">All tools</option><option value="selected">Only the ones I pick</option></select></label><div id="agToolList" class="agpick" hidden></div></div>
+    <div class="fld"><label>Folders <span class="hint">one per line; file tools stay inside them, and the shell is turned off. Leave empty for no limit</span><textarea id="agPaths" rows="3" placeholder="e.g. ~/Projects/site&#10;docs" autocomplete="off" spellcheck="false"></textarea></label></div>
+    <div class="row" style="padding:6px 0"><div><b>Computer use</b><p>Lets this agent see and drive Mac apps you approve, in Code sessions. Settings → Capabilities → Control other Mac apps must be on too. A folder limit turns it off, and delegated agents never get it.</p></div><input type="checkbox" class="switch" id="agComputer"></div>
+  </details>
+  <details class="agsec" data-sec="checks" open><summary>Rules and checks</summary>
+    <div class="fld"><label>Rules on tool calls <span class="hint">a call that breaks one is refused</span></label><div id="agGuardList" class="agpick" style="flex-direction:column"></div></div>
+    <div class="fld"><label>Completion checks <span class="hint">the run cannot finish until each passes; GrizzyCode checks them against the tool calls it saw</span></label><div id="agGateList" class="agpick" style="flex-direction:column"></div></div>
+    <div class="fld"><label>Report format <span class="hint">what the final message must contain</span><textarea id="agReport" rows="3" maxlength="1000" placeholder="e.g. Finish with the files you changed, how you verified, and what is left."></textarea></label></div>
+  </details>
+  <details class="agsec" data-sec="memory" open><summary>Memory</summary>
+    <div class="row" style="padding:6px 0"><div><b>Remember across conversations</b><p>The agent keeps short notes (conventions, commands that work, pitfalls) for each project and sees them next time. It saves them itself with <code>agent_note</code>; you can review and delete them here.</p></div><input type="checkbox" class="switch" id="agMem"></div>
+    <div id="agNotes"></div>
+  </details>
   <div id="agMsg" class="mmsg"></div>
   <div class="foot" style="padding:14px 0 0;display:flex;gap:8px;justify-content:flex-end"><button id="agCancel" class="outline" type="button">Cancel</button><button id="agSave" class="primary" type="button">Save</button></div></div></dialog>
 <dialog id="dsDlg"><div class="body" style="padding:20px 24px"><h2 id="dsTitle">New design system</h2>

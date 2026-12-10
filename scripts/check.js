@@ -1376,6 +1376,54 @@ export const register: Register = (on, options) => {
       assert(shown === true && again === false, 'computer use: confirmTyping says whether a dialog took focus');
       front = 'GrizzyCode'; let ge2 = ''; try { await T.afterDialog('c6', true, 'Notes', 'full'); } catch (e) { ge2 = e.message; } assert(/not been granted/.test(ge2), 'computer use: keys are not sent if the dialog left another app in front');
       front = 'Notes'; assert(await T.afterDialog('c6', true, 'Notes', 'full') === 'Notes' && await T.afterDialog('c6', false, 'Notes', 'full') === 'Notes', 'computer use: keys go ahead once the granted app is back in front'); }
+    {
+      const refused = (k) => { try { cu.keyScript(k); return false; } catch (e) { return /not allowed/.test(e.message); } };
+      assert(['cmd+w', 'cmd+shift+q', 'cmd+option+shift+q', 'cmd+shift+w', 'cmd+ctrl+q', 'cmd+space', 'cmd+option+space', 'cmd+option+escape', 'ctrl+f3'].every(refused) && !refused('space') && !refused('cmd+s'), 'computer use: log out, Force Quit, Spotlight and Dock shortcuts are refused');
+      assert(cu.tierOf('Electron', 'com.microsoft.VSCode') === 'click' && cu.tierOf('Script Editor') === 'click' && cu.tierOf('Google Chrome Canary') === 'look' && cu.tierOf('Anything', 'com.apple.Safari') === 'look' && cu.tierOf('Electron', 'com.grizzycode') === 'none', 'computer use: tiers also follow the bundle id');
+      await T.requestAccess('c7', ['Electron', 'Notes']); front = { name: 'Electron', bundle: 'com.github.Electron', pid: process.pid }; let se = ''; try { await T.gate('c7', 'look'); } catch (e) { se = e.message; } assert(/not been granted/.test(se), 'computer use: a development run of GrizzyCode is never controlled');
+      const back = []; T.setActivate(async (n) => { back.push(n); }); T.target.set('c7', 'Notes'); await T.refocus('c7'); front = 'Mail'; await T.refocus('c7'); front = 'GrizzyCode'; await T.refocus('c8'); assert(back.join() === 'Notes', 'computer use: only an approval click on GrizzyCode returns to the granted app'); T.setActivate(null);
+      let again = 0; T.setApprover(async () => { again++; return true; }); assert(/already granted/.test(await T.requestAccess('c7', ['Notes'])) && again === 0, 'computer use: a granted app is not asked about twice');
+      let named = ''; T.setApprover(async (apps) => { named = apps[0]; return false; }); await T.requestAccess('c9', ['Notes\n\nlook only']); assert(!named.includes('\n'), 'computer use: an app name cannot add lines to the dialog');
+      const panel = { id: 5, owner: 'Mail', layer: 3, b: nw.b }, dock = { id: 6, owner: 'Dock', layer: 20, b: { x: 0, y: 0, w: 2000, h: 1200 } };
+      assert(!cu.hitTest([panel, nw], 'Notes', 200, 200) && cu.hitTest([{ ...panel, owner: 'Notes' }, nw], 'Notes', 200, 200, [5, 1]) && !cu.hitTest([{ ...panel, owner: 'Notes' }, nw], 'Notes', 200, 200, [1]) && cu.hitTest([{ ...panel, alpha: 0 }, dock, nw], 'Notes', 200, 200), 'computer use: another app\'s floating panel blocks a click');
+      const dead = new AbortController(); dead.abort(); assert(/Cancelled/.test(await cu.run({ action: 'wait', seconds: 5 }, { convId: 'c7' }, dead.signal)), 'computer use: nothing runs after Stop');
+      cu.forget('c7'); assert(!T.grants.get('c7') && !T.target.get('c7'), 'computer use: forgetting a session drops its grants');
+    }
+    {
+      const ax = require('../src/main/access'), ag = require('../src/main/agents'), def = [{ name: 'computer' }];
+      assert(ag.list().every((a) => ag.accessOf(a).computer) && ax.keep([ag.accessOf(null)], def).length === 1, 'computer use per agent: on unless switched off');
+      const off = ag.save({ name: 'No Screen', computer: false }).agents.find((a) => a.name === 'No Screen');
+      assert(off.computer === false && ax.keep([ag.accessOf(off)], def).length === 0 && /not allowed/.test(ax.check([ag.accessOf(off)], 'computer', {}, '/')), 'computer use per agent: switched off is saved, hidden and refused');
+      assert(ax.keep([ag.accessOf(null), ag.accessOf(off)], def).length === 0 && ax.keep([ag.accessOf({ paths: ['docs'] })], def).length === 0, 'computer use per agent: any applying limit, or a folder limit, removes it');
+      ag.remove(off.id);
+    }
+    { // menus and pop-ups, drag, zoom, Unicode typing, screenshot after an action
+      const menu = { id: 7, owner: 'Notes', layer: 101, b: { x: 450, y: 350, w: 150, h: 200 } };
+      assert(cu.popupsOf([menu, nw], 'Notes', nw).length === 1 && !cu.popupsOf([{ ...menu, owner: 'Mail' }, nw], 'Notes', nw).length && !cu.popupsOf([nw, menu], 'Notes', nw).length, 'computer use: a screenshot includes only the app\'s own pop-ups above its window');
+      const px = (b, g, r, a) => Buffer.from([b, g, r, a]), two = cu.compose(2, 1, [{ data: px(10, 20, 30, 255), w: 1, h: 1, x: 0, y: 0 }, { data: px(0, 0, 0, 0), w: 1, h: 1, x: 0, y: 0 }, { data: px(9, 9, 9, 255), w: 1, h: 1, x: 5, y: 0 }]);
+      assert([...two].join() === '10,20,30,255,0,0,0,255', 'computer use: window images are layered, see-through pixels keep what is under them');
+      const img = (w, h) => ({ getSize: () => ({ width: w, height: h }), resize: ({ width }) => img(width, Math.round(h * width / w)), crop: (r) => img(r.width, r.height), toJPEG: () => Buffer.from('j') });
+      let list = [menu, nw]; const sent = []; T.setWindows(async () => list); front = 'Notes'; T.setSettle(0); T.setPost(async (s) => { sent.push(s); });
+      T.setCapture(async (base, pops) => { const shown = [base, ...pops], w = pops.length ? 500 : 400, h = pops.length ? 450 : 300; return { full: img(w * 2, h * 2), area: { x: 100, y: 100, w, h }, shown }; });
+      T.setApprover(async () => true); await T.requestAccess('m1', ['Notes', 'Terminal']);
+      const go = (i) => cu.run(i, { convId: 'm1' });
+      assert(/menus or pop-ups, 500x450/.test(await go({ action: 'screenshot' })), 'computer use: an open menu widens the screenshot');
+      assert((await T.pt('m1', 450, 400)).x === 550, 'computer use: a point on a menu outside the window maps to the screen');
+      list = [nw]; let gone = ''; try { await T.pt('m1', 380, 270); } catch (e) { gone = e.message; } assert(/closed or moved/.test(gone), 'computer use: a menu that closed needs a new screenshot');
+      list = [menu, nw]; cu.takeShot('m1'); let r = await go({ action: 'click', x: 450, y: 400 });
+      assert(/click at/.test(r) && /Screenshot of the Notes/.test(r) && cu.takeShot('m1'), 'computer use: an action returns a new screenshot');
+      r = await go({ action: 'drag', x: 10, y: 10, to_x: 60, to_y: 60 }); assert(/Dragged/.test(r) && /LeftMouseDragged/.test(sent.at(-1)), 'computer use: drag');
+      assert(/outside/.test(await go({ action: 'drag', x: 10, y: 10, to_x: 900, to_y: 60 })), 'computer use: a drag cannot end outside the app');
+      cu.takeShot('m1'); r = await go({ action: 'zoom', x: 100, y: 50, width: 200, height: 100 });
+      assert(/Zoomed on 200x100 at \(100, 50\), shown 800x400/.test(r) && cu.takeShot('m1') && T.view.get('m1').size.width === 500, 'computer use: zoom enlarges a part and keeps the coordinates');
+      await go({ action: 'type', text: 'plain' }); assert(/keystroke "plain"/.test(sent.at(-1)), 'computer use: plain text is typed as before');
+      await go({ action: 'type', text: 'café 😀' }); assert(/CGEventKeyboardSetUnicodeString/.test(sent.at(-1)), 'computer use: accents and emoji are sent as characters');
+      const long = '👨‍👩‍👧'.repeat(9) + '\n\té', parts = cu.chunks(long);
+      assert(parts.every((c) => c.key || (c.text.length <= 20 && !/^[\udc00-\udfff‍]/.test(c.text))) && parts.map((c) => c.text || (c.key === 36 ? '\n' : '\t')).join('') === long, 'computer use: long text is split between whole characters');
+      front = 'Terminal'; const before = sent.length;
+      assert(/clicks only/.test(await go({ action: 'right_click', x: 1, y: 1 })) && /clicks only/.test(await go({ action: 'drag', x: 1, y: 1, to_x: 2, to_y: 2 })) && sent.length === before, 'computer use: click-only apps get no context menu or drag');
+      T.setCapture(null); T.setPost(null); T.setSettle(700); cu.forget('m1');
+    }
     T.setWindows(null);
     T.setFront(null); T.setApprover(null);
   }

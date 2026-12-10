@@ -96,7 +96,8 @@ body.chatview #termBtn,body.chatview #diffBtn{display:none}
 .tool{border:1px solid var(--line);border-radius:10px;margin:8px 0;font-size:12px;background:var(--bg-raised)}
 .tool summary{padding:6px 10px;cursor:pointer;font-family:var(--mono);color:var(--text-2);list-style:none;display:flex;gap:8px;align-items:center}
 .tool summary::before{content:"▸";font-size:10px;color:var(--text-3)}.tool[open] summary::before{content:"▾"}
-.tool .kind{font-family:var(--font);font-size:10.5px;border-radius:4px;padding:0 5px;background:var(--hover)}
+.tool summary>span:last-child{min-width:0;overflow-wrap:anywhere}
+.tool .kind{flex:none;font-family:var(--font);font-size:10.5px;border-radius:4px;padding:0 5px;background:var(--hover)}
 .tool pre{margin:0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre-wrap;font:11.5px/1.5 var(--mono);border-top:1px solid var(--line);color:var(--text-2)}
 .tool.err summary{color:var(--git-del)}
 .approve{margin:8px 0;padding:10px 12px;border:1px solid var(--clay);border-radius:12px;background:var(--bg-raised)}
@@ -357,6 +358,10 @@ img.avatar{width:26px;height:26px;border-radius:7px;background:none!important;ob
 .ai .aic{width:20px;text-align:center}.ai .atx{min-width:0;flex:1}.ai .an{font-size:13px}.ai .ad{font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ai .ck{margin-left:auto;color:var(--clay)}
 #agDlg{width:560px}
+.agsec{border:1px solid var(--line);border-radius:var(--r);margin:8px 0;padding:0 12px;background:var(--bg-raised)}
+.agsec>summary{margin:0;padding:10px 0;color:var(--text);font-weight:500}
+.agsec[open]>summary{border-bottom:1px solid var(--line)}
+.agsec>.row:last-child{border-bottom:0}
 
 .subs{margin:4px 0 6px 14px;padding-left:10px;border-left:2px solid var(--border,rgba(128,128,128,.35))}
 .subs details.tool{margin:3px 0}
