@@ -1,5 +1,6 @@
 // Per-agent access: which built-in tools, connectors and folders an agent may use.
 // connectors / tools / skills: null = no restriction, [] = none. paths: [] = no restriction.
+// computer: false = no computer use (the global switch in Settings → Capabilities must be on as well). A folder limit turns it off too.
 // Several access lists can apply at once (a delegated agent gets its parent's and its own); a call must pass every one.
 const fs = require('fs');
 const os = require('os');
@@ -12,9 +13,9 @@ const connectorOf = (name) => (/^mcp__(.+?)__/.exec(name) || [])[1] || '';
 const strList = (v, max, len) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).trim().slice(0, len)).filter(Boolean))].slice(0, max) : null);
 function clean(p = {}) {
   const tools = strList(p.tools, BUILTIN.length, 40);
-  return { connectors: strList(p.connectors, 100, 80), tools: tools && tools.filter((t) => BUILTIN.includes(t)), skills: strList(p.skills, 300, 80), paths: strList(p.paths, 50, 500) || [] };
+  return { connectors: strList(p.connectors, 100, 80), tools: tools && tools.filter((t) => BUILTIN.includes(t)), skills: strList(p.skills, 300, 80), paths: strList(p.paths, 50, 500) || [], computer: p.computer !== false };
 }
-const isOpen = (a) => !a || (a.connectors == null && a.tools == null && a.skills == null && !(a.paths || []).length);
+const isOpen = (a) => !a || (a.connectors == null && a.tools == null && a.skills == null && !(a.paths || []).length && a.computer !== false);
 // Skills an access list allows (null = all). Used to trim the skill list in the prompt and to refuse use_skill on a hidden one.
 const allowsSkill = (a, id) => !a || a.skills == null || a.skills.includes(id);
 const keepSkills = (lists, defs) => defs.filter((k) => lists.every((a) => allowsSkill(a, k.id)));
@@ -33,9 +34,10 @@ const within = (root, target) => target === root || target.startsWith(root.endsW
 function allowsName(a, name) {
   if (isOpen(a)) return true;
   if (name.startsWith('mcp__')) return a.connectors == null || a.connectors.includes(connectorOf(name));
+  if (name === 'computer') return a.computer !== false && !(a.paths || []).length; // driving apps can reach any folder, like a shell
   if (!BUILTIN.includes(name)) return true;
   if (a.tools != null && !a.tools.includes(name)) return false;
-  return !(name === 'bash' && a.paths.length); // a shell can reach any folder, so a folder scope switches it off
+  return !(name === 'bash' && (a.paths || []).length); // a shell can reach any folder, so a folder scope switches it off
 }
 const keep = (lists, defs) => defs.filter((d) => lists.every((a) => allowsName(a, d.name)));
 
@@ -58,7 +60,8 @@ function promptBlock(lists) {
   const bits = [];
   for (const a of lists) {
     if (isOpen(a)) continue;
-    if (a.paths.length) bits.push(`file tools only work inside: ${a.paths.join(', ')} (no shell)`);
+    if ((a.paths || []).length) bits.push(`file tools only work inside: ${a.paths.join(', ')} (no shell, no computer use)`);
+    else if (a.computer === false) bits.push('no computer use');
     if (a.tools != null) bits.push(`built-in tools allowed: ${a.tools.join(', ') || 'none'}`);
     if (a.connectors != null) bits.push(`connectors allowed: ${a.connectors.join(', ') || 'none'}`);
   }

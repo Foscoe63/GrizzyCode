@@ -96,7 +96,8 @@ body.chatview #termBtn,body.chatview #diffBtn{display:none}
 .tool{border:1px solid var(--line);border-radius:10px;margin:8px 0;font-size:12px;background:var(--bg-raised)}
 .tool summary{padding:6px 10px;cursor:pointer;font-family:var(--mono);color:var(--text-2);list-style:none;display:flex;gap:8px;align-items:center}
 .tool summary::before{content:"▸";font-size:10px;color:var(--text-3)}.tool[open] summary::before{content:"▾"}
-.tool .kind{font-family:var(--font);font-size:10.5px;border-radius:4px;padding:0 5px;background:var(--hover)}
+.tool summary>span:last-child{min-width:0;overflow-wrap:anywhere}
+.tool .kind{flex:none;font-family:var(--font);font-size:10.5px;border-radius:4px;padding:0 5px;background:var(--hover)}
 .tool pre{margin:0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre-wrap;font:11.5px/1.5 var(--mono);border-top:1px solid var(--line);color:var(--text-2)}
 .tool.err summary{color:var(--git-del)}
 .approve{margin:8px 0;padding:10px 12px;border:1px solid var(--clay);border-radius:12px;background:var(--bg-raised)}

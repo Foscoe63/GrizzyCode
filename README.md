@@ -147,16 +147,18 @@ Sidebar → **GrizzyWork**. The same agent as Code sessions, pointed at knowledg
 
 ## 🖱️ Computer use
 
-Off by default: Settings → Capabilities → **Control other Mac apps**. macOS only, Code sessions only (not Chat, delegated agents or SSH), and use an API model for it. It is not confirmed that sessions run by the Grizzy (Claude Code CLI) agent get this tool.
+Off by default: Settings → Capabilities → **Control other Mac apps**. macOS only, Code sessions only (not Chat, delegated agents or SSH), and use an API model for it. Each agent also has a **Computer use** checkbox (Settings → Agents → Access), on unless you clear it; an agent with a folder limit never gets it. It is not confirmed that sessions run by the Grizzy (Claude Code CLI) agent get this tool.
 
 - 🔑 **Permissions:** Settings → System lists Accessibility and Screen Recording. Allow both; Screen Recording usually needs a restart of the app.
-- ✅ **Approval per app:** the agent calls `request_access` and a dialog lists each app and what it may do. Grants last for that session.
-- 🪟 **One window at a time:** a screenshot shows only the granted app's front window. A click must land inside that window, must not be covered by another one, and is refused if the window moved since the screenshot.
-- 🚦 **Tiers:** browsers are look-only (use the browser tools), terminals and editors are click-only (no typing), everything else has full control. GrizzyCode never controls itself.
-- ⌨️ **Typing:** typing and key presses ask once per app per session. `cmd+q`, `cmd+w` and lock-screen shortcuts are refused.
+- ✅ **Approval per app:** the agent calls `request_access` and a dialog lists each app and what it may do. Grants last until you delete the session or quit GrizzyCode. When clicking an approval card puts GrizzyCode in front, it switches back to the app it was working in.
+- 🪟 **One app at a time:** a screenshot shows only the granted app's front window plus its own open menus and pop-ups (the menu bar cannot be clicked; the agent uses shortcuts). A click must land on one of those, must not be covered by another one (floating panels and the Dock included), and is refused if the window moved since the screenshot.
+- 🚦 **Tiers:** browsers are look-only (use the browser tools), terminals and editors are click-only (no typing), everything else has full control. Script Editor and Automator count as editors. GrizzyCode never controls itself.
+- ⌨️ **Typing:** typing and key presses ask once per app per session. Quit, close, log out, lock screen, Force Quit, Spotlight and Dock shortcuts are refused.
 - 🧯 **Limits:** screen content is treated as untrusted data, but no model is immune to text on screen. Review each approval.
 
-Actions: `request_access`, `open_app`, `screenshot`, `click`, `double_click`, `right_click`, `move`, `type`, `key`, `scroll`, `wait`, `frontmost`. Only the newest screenshot stays in the session history.
+Clicking, dragging, typing, key presses, scrolling and `open_app` return a new screenshot themselves. `zoom` enlarges part of the latest one. Accents, emoji and other non-ASCII text can be typed. Right-click and drag need full control.
+
+Actions: `request_access`, `open_app`, `screenshot`, `zoom`, `click`, `double_click`, `right_click`, `move`, `drag`, `type`, `key`, `scroll`, `wait`, `frontmost`. Only the newest screenshot stays in the session history.
 
 ## 🤝 Agents that work together
 

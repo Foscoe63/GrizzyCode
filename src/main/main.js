@@ -366,7 +366,7 @@ function ipc() {
   h('conv:update', (id, patch) => { const c = store.getConversation(id); for (const k of ['permissionMode', 'model', 'modelPinned', 'title', 'pinned', 'projectId', 'agentId', 'effort', 'fast', 'archived', 'closedAt']) if (k in patch && !(k === 'agentId' && !agents.allowedIn(agents.get(patch[k]), c))) c[k] = patch[k]; store.saveConversation(c); return c; });
   h('conv:close', (id) => { const c = store.getConversation(id); c.archived = true; c.closedAt = Date.now(); store.saveConversation(c); });
   h('conv:reopen', () => { const m = store.lastClosed(); if (!m) return null; const c = store.getConversation(m.id); c.archived = false; c.closedAt = 0; store.saveConversation(c); return c; });
-  h('conv:delete', async (id) => { const c = store.getConversation(id); term.kill(id); require('./acp').kill(id); bgtasks.stopAll(id); require('./checkpoints').drop(id); const r = c?.worktree ? await git.worktreeRemove(c.worktree) : null; store.deleteConversation(id); return r; });
+  h('conv:delete', async (id) => { const c = store.getConversation(id); term.kill(id); require('./acp').kill(id); bgtasks.stopAll(id); require('./checkpoints').drop(id); require('./computer').forget(id); const r = c?.worktree ? await git.worktreeRemove(c.worktree) : null; store.deleteConversation(id); return r; });
   h('conv:clear', (id) => { const c = store.getConversation(id); c.messages = []; c.todos = []; c.usage = { in: 0, out: 0, cr: 0, cw: 0 }; c.ctx = null; try { agent.stop(id); } catch {} try { require('./checkpoints').drop(id); } catch {} store.saveConversation(c); return c; });
   h('conv:export', async (id, format = 'md') => {
     const c = store.getConversation(id);

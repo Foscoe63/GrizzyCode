@@ -94,14 +94,14 @@ function editReply(b) {
 const KIND = { computer: 'computer', read_file: 'read', list_dir: 'read', grep: 'read', write_file: 'edit', edit_file: 'edit', bash: 'run', delegate_agent: 'agent', message_agent: 'agent' };
 // "click (120, 80)", "type "Hello…"", "request_access TextEdit": what a computer-use step did, in a few words.
 function computerBrief(i) {
-  const bits = [i.action, i.x != null ? `(${Math.round(i.x)}, ${Math.round(i.y ?? 0)})` : '', i.text ? `"${String(i.text).slice(0, 40)}"` : '', i.combo, i.direction, i.app, (i.apps || []).join(', ')];
+  const bits = [i.action, i.x != null ? `(${Math.round(i.x)}, ${Math.round(i.y ?? 0)})` : '', i.text ? `"${String(i.text).slice(0, 40)}"` : '', i.to_x != null ? `→ (${Math.round(i.to_x)}, ${Math.round(i.to_y ?? 0)})` : '', i.combo, i.direction, i.app, (i.apps || []).join(', ')];
   return bits.filter(Boolean).join(' ');
 }
 function toolBox(name, input, output, id) {
   const d = document.createElement('details'); d.className = 'tool'; if (id) d.dataset.id = id;
   const s = document.createElement('summary');
   const brief = input.command || input.path || input.pattern || input.agent || input.id || (name === 'computer' ? computerBrief(input) : '');
-  s.innerHTML = `<span class="kind">${esc(KIND[name] || (name.startsWith('mcp__') ? 'mcp' : 'tool'))}</span><span>${esc(name.replace(/^mcp__/, '').replace('__', ' · '))} ${esc(String(brief).slice(0, 90))}</span>`;
+  s.innerHTML = `<span class="kind">${esc(KIND[name] || (name.startsWith('mcp__') ? 'mcp' : 'tool'))}</span><span>${esc(name.replace(/^mcp__/, '').replace('__', ' · '))} ${esc(String(brief).length > 300 ? String(brief).slice(0, 300) + '…' : String(brief))}</span>`;
   const pre = document.createElement('pre');
   pre.textContent = JSON.stringify(input, null, 2) + (output != null ? '\n\n' + output : '');
   if (output != null && /^ERROR/.test(output)) d.classList.add('err');
@@ -1450,7 +1450,7 @@ async function openAgent(a) {
   fillAgentPick('agConnMode', 'agConnList', names.map((n) => [n, n]), a?.connectors); fillAgentPick('agToolMode', 'agToolList', AG_TOOLS, a?.tools);
   const skillIds = [...new Set([...((await gc.skills.list().catch(() => [])) || []).map((k) => k.id), ...(a?.skills || [])])];
   fillAgentPick('agSkillMode', 'agSkillList', skillIds.map((n) => [n, n]), a?.skills);
-  $('agPaths').value = (a?.paths || []).join('\n');
+  $('agPaths').value = (a?.paths || []).join('\n'); $('agComputer').checked = a?.computer !== false;
   $('agMem').checked = !!a?.memory; renderAgentNotes(a);
   $('agEffort').value = a?.effort || ''; $('agSteps').value = a?.steps || ''; $('agReport').value = a?.report || '';
   agSchema ||= await gc.agents.schema().catch(() => ({ gates: {}, guards: {} }));
@@ -1466,7 +1466,7 @@ for (const d of $('agDlg').querySelectorAll('.agsec')) d.querySelector('summary'
 });
 $('agNew').onclick = () => openAgent(null); $('agCancel').onclick = () => $('agDlg').close();
 $('agSave').onclick = async () => {
-  const r = await gc.agents.save({ id: agEditing?.id, name: $('agName').value, icon: $('agIcon').value, description: $('agDesc').value, instructions: $('agInstr').value, model: $('agModel').value, permissionMode: $('agMode').value, scope: $('agScope').value, connectors: agPicked('agConnMode', 'agConnList'), tools: agPicked('agToolMode', 'agToolList'), skills: agPicked('agSkillMode', 'agSkillList'), paths: $('agPaths').value.split('\n'), memory: $('agMem').checked, effort: $('agEffort').value, steps: Number($('agSteps').value) || 0, report: $('agReport').value, guards: [...$('agGuardList').querySelectorAll('input:checked')].map((i) => i.value), gates: [...$('agGateList').querySelectorAll('input:checked')].map((i) => i.value), enabled: $('agOn').checked });
+  const r = await gc.agents.save({ id: agEditing?.id, name: $('agName').value, icon: $('agIcon').value, description: $('agDesc').value, instructions: $('agInstr').value, model: $('agModel').value, permissionMode: $('agMode').value, scope: $('agScope').value, connectors: agPicked('agConnMode', 'agConnList'), tools: agPicked('agToolMode', 'agToolList'), skills: agPicked('agSkillMode', 'agSkillList'), paths: $('agPaths').value.split('\n'), computer: $('agComputer').checked, memory: $('agMem').checked, effort: $('agEffort').value, steps: Number($('agSteps').value) || 0, report: $('agReport').value, guards: [...$('agGuardList').querySelectorAll('input:checked')].map((i) => i.value), gates: [...$('agGateList').querySelectorAll('input:checked')].map((i) => i.value), enabled: $('agOn').checked });
   if (r.error) { $('agDlg').querySelector('[data-sec=basics]').open = true; $('agMsg').textContent = r.error; $('agMsg').className = 'mmsg bad'; return; }
   $('agDlg').close(); renderAgents();
 };
