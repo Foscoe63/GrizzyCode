@@ -1193,11 +1193,13 @@ document.addEventListener('contextmenu', (e) => { if (e.target.closest('.item'))
 // Generic binding: any control with data-s="key" reads/writes that setting (data-t="int" for numbers).
 const sKeys = () => [...document.querySelectorAll('#settings [data-s]')];
 function loadSettingFields() {
+  $('micBtn').hidden = settings.voiceDictation === false;
   for (const el of sKeys()) { const v = settings[el.dataset.s]; if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? ''; }
   $('devOnly').hidden = !settings.devMode; syncSeg();
 }
 async function commitField(el) {
-  const k = el.dataset.s; let v = el.type === 'checkbox' ? el.checked : el.dataset.t === 'int' || el.dataset.t === 'float' ? Number(el.value) : el.value;
+  const k = el.dataset.s; if (k === 'voiceDictation') $('micBtn').hidden = !el.checked;
+  let v = el.type === 'checkbox' ? el.checked : el.dataset.t === 'int' || el.dataset.t === 'float' ? Number(el.value) : el.value;
   if (typeof v === 'string' && !['preferences', 'displayName'].includes(k)) v = v.trim();
   const r = await commit({ [k]: v });
   if (r.rejected?.includes(k)) { toast('That value isn’t valid, so it wasn’t saved'); el.value = settings[k] ?? ''; if (el.type === 'checkbox') el.checked = !!settings[k]; return; }
@@ -2006,6 +2008,7 @@ function makeResizable(handle, { cssVar, key, def, min, max, fromRight }) {
 // ---------- boot ----------
 (async () => {
   settings = await gc.settings.get();
+  $('micBtn').hidden = settings.voiceDictation === false;
   makeResizable($('rzSide'), { cssVar: '--side-w', key: 'sideW', def: 280, min: 200, max: 520 });
   makeResizable($('rzRs'), { cssVar: '--rs-w', key: 'rsW', def: 300, min: 240, max: 640, fromRight: true });
   makeResizable($('rzDiff'), { cssVar: '--diff-w', key: 'diffW', def: 420, min: 280, max: 800, fromRight: true });

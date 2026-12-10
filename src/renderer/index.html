@@ -64,9 +64,11 @@
         <div class="card">
           <div id="atts"></div>
           <textarea id="input" rows="1" placeholder="Describe a task or ask a question"></textarea>
+          <div id="voiceNote" class="hint" hidden></div>
           <div class="bar">
             <button type="button" id="attach" class="ib" title="Attach files, folders or images"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
             <span class="spacer"></span>
+            <button type="button" id="micBtn" class="ib" title="Dictate"><svg viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.500" rx="2"/><path d="M3.800 7.500a4.200 4.200 0 0 0 8.400 0M8 11.800V14"/></svg></button>
             <button id="sendBtn" type="submit" title="Send">↑</button>
           </div>
         </div>
@@ -126,6 +128,7 @@
     <button data-tab="code"><svg viewBox="0 0 16 16"><path d="M5.500 5 2.500 8l3 3M10.500 5l3 3-3 3M9 3.500 7 12.500"/></svg>Claude Code</button>
     <button data-tab="browser"><svg viewBox="0 0 16 16"><path d="M3.500 2.500 12.500 7l-4 1.200L7 12.500z"/></svg>Browser tools</button>
     <div class="rg">This computer</div>
+    <button data-tab="voice"><svg viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.500" rx="2"/><path d="M3.800 7.500a4.200 4.200 0 0 0 8.400 0M8 11.800V14"/></svg>Voice</button>
     <button data-tab="system"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.500"/><path d="M6 13.500h4M8 11v2.500"/></svg>System</button>
     <button data-tab="extensions"><svg viewBox="0 0 16 16"><path d="M6 2.500v3M10 2.500v3M4.500 5.500h7v2.500a3.500 3.500 0 0 1-7 0zM8 11.500V14"/></svg>Extensions</button>
     <button data-tab="developer"><svg viewBox="0 0 16 16"><path d="M10.500 3a3 3 0 0 0-2.800 4.100L3 11.800 4.200 13l4.700-4.700A3 3 0 0 0 13 5.500L11.200 7.300 9.700 5.800z"/></svg>Developer</button>
@@ -319,6 +322,21 @@
     <section data-pane="browser" hidden><h2>Browser tools</h2>
       <p class="hint" style="margin-top:0">Let Code sessions drive a real browser: open pages, click, fill forms and read snapshots. This uses the open-source Playwright connector with its own browser window, not your Chrome profile or logins.</p>
       <div id="browserCard"></div>
+    </section>
+
+    <section data-pane="voice" hidden><h2>Voice</h2>
+      <p class="hint" style="margin-top:0">Dictate messages with Whisper, running on this computer. Click the microphone to record, then click it again to get the text. Your audio is not sent anywhere.</p>
+      <div class="row"><div><b>Microphone button</b><p>Show the dictation button in the message box.</p></div><input type="checkbox" class="switch" data-s="voiceDictation"></div>
+      <div class="row"><div><b>Whisper model</b><p>Bigger models are more accurate and slower.</p></div><select data-s="whisperModel" id="sWhisperModel">
+        <option value="Xenova/whisper-tiny">Tiny (fastest, least accurate)</option>
+        <option value="Xenova/whisper-base">Base (recommended to start)</option>
+        <option value="Xenova/whisper-small">Small (more accurate)</option>
+        <option value="onnx-community/whisper-large-v3-turbo">Large v3 Turbo (best, large download)</option>
+      </select></div>
+      <div class="row"><div><b>Language</b><p>The language you speak.</p></div><select data-s="whisperLanguage">
+        <option value="">Detect automatically</option><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="nl">Dutch</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="hi">Hindi</option>
+      </select></div>
+      <p><button class="outline" id="whisperGet" type="button">Download model</button> <button class="outline" id="whisperRemove" type="button" hidden>Remove model</button> <span id="whisperMsg" class="hint"></span></p>
     </section>
 
     <section data-pane="system" hidden><h2>System</h2>
@@ -517,4 +535,5 @@
 <script src="pages.js"></script>
 <script src="team.js"></script>
 <script src="power.js"></script>
+<script src="voice.js"></script>
 </body></html>

@@ -64,8 +64,10 @@ function harden(w, { dialog, store, log = console }) {
 
 // Main-window session: nothing is granted except clipboard writes and fullscreen; downloads never start silently.
 function lockSession(ses) {
-  ses.setPermissionRequestHandler((_w, p, cb) => cb(ALLOWED_PERMS.has(p)));
-  ses.setPermissionCheckHandler((_w, p) => ALLOWED_PERMS.has(p));
+  // The microphone is for dictation: audio only, and only for the app's own local pages.
+  const local = (url) => String(url || '').startsWith('file://');
+  ses.setPermissionRequestHandler((_w, p, cb, d) => cb(ALLOWED_PERMS.has(p) || (p === 'media' && local(d?.requestingUrl) && !!d.mediaTypes?.length && d.mediaTypes.every((t) => t === 'audio'))));
+  ses.setPermissionCheckHandler((_w, p, origin, d) => ALLOWED_PERMS.has(p) || (p === 'media' && d?.mediaType === 'audio' && local(d.requestingUrl || origin)));
   ses.on('will-download', (e) => e.preventDefault());
 }
 

@@ -36,6 +36,8 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 
 /* icons + chips */
 .ib{padding:0;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r);flex:none}
+#micBtn.on{color:#d93025}
+#voiceNote{padding:0 12px}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .grow{flex:1}
 #tb{position:fixed;top:8px;left:78px;z-index:20;display:flex;gap:2px}
