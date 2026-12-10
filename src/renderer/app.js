@@ -1456,12 +1456,18 @@ async function openAgent(a) {
   agSchema ||= await gc.agents.schema().catch(() => ({ gates: {}, guards: {} }));
   const chk = (box, info, on) => { $(box).innerHTML = Object.entries(info).map(([k, label]) => `<label class="agchk"><input type="checkbox" value="${esc(k)}"${on?.includes(k) ? ' checked' : ''}> ${esc(label)}</label>`).join('') || '<span class="hint">None.</span>'; };
   chk('agGuardList', agSchema.guards, a?.guards); chk('agGateList', agSchema.gates, a?.gates);
+  const shut = agShut(); for (const d of $('agDlg').querySelectorAll('.agsec')) d.open = !shut.includes(d.dataset.sec) || (!a && d.dataset.sec === 'basics'); // a new agent needs its name field
   $('agDlg').showModal(); $('agName').focus();
 }
+// Which editor sections are collapsed is remembered. Only a click on a heading changes it, not the opening above.
+const agShut = () => { try { return JSON.parse(localStorage.getItem('agShut')) || []; } catch { return []; } };
+for (const d of $('agDlg').querySelectorAll('.agsec')) d.querySelector('summary').addEventListener('click', () => {
+  const rest = agShut().filter((x) => x !== d.dataset.sec); localStorage.setItem('agShut', JSON.stringify(d.open ? [...rest, d.dataset.sec] : rest)); // d.open is still the state before the click
+});
 $('agNew').onclick = () => openAgent(null); $('agCancel').onclick = () => $('agDlg').close();
 $('agSave').onclick = async () => {
   const r = await gc.agents.save({ id: agEditing?.id, name: $('agName').value, icon: $('agIcon').value, description: $('agDesc').value, instructions: $('agInstr').value, model: $('agModel').value, permissionMode: $('agMode').value, scope: $('agScope').value, connectors: agPicked('agConnMode', 'agConnList'), tools: agPicked('agToolMode', 'agToolList'), skills: agPicked('agSkillMode', 'agSkillList'), paths: $('agPaths').value.split('\n'), memory: $('agMem').checked, effort: $('agEffort').value, steps: Number($('agSteps').value) || 0, report: $('agReport').value, guards: [...$('agGuardList').querySelectorAll('input:checked')].map((i) => i.value), gates: [...$('agGateList').querySelectorAll('input:checked')].map((i) => i.value), enabled: $('agOn').checked });
-  if (r.error) { $('agMsg').textContent = r.error; $('agMsg').className = 'mmsg bad'; return; }
+  if (r.error) { $('agDlg').querySelector('[data-sec=basics]').open = true; $('agMsg').textContent = r.error; $('agMsg').className = 'mmsg bad'; return; }
   $('agDlg').close(); renderAgents();
 };
 
