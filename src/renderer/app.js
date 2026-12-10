@@ -1838,6 +1838,13 @@ gc.mods.onDirty((info) => { modInfo = info; scheduleModRender(); if (!$('setting
 gc.mods.onToast((t) => toast(`${t.plugin}: ${t.text}`));
 gc.mods.onLog((t) => infoLine(`<b>${esc(t.plugin)}</b> · ${esc(t.text)}`));
 gc.mods.onOpenPane((x) => { modActivePane = x.id; });
+// A mod handing text back: fill puts it in the composer, send submits it as the next message.
+gc.mods.onPrefill((p) => { if (!p?.text) return; $('input').value = p.text; autosize(); document.body.classList.remove('home'); $('input').focus(); });
+gc.mods.onSendPrompt((p) => {
+  if (!p?.text) return;
+  if (cur?.id === p.convId) { $('input').value = p.text; return send(); } // the conversation on screen: go through the composer so slash commands, queueing and the busy check still apply
+  toast('Switch to that conversation to send the suggestion.');
+});
 let modSessionTimer = null;
 function modSession() { clearTimeout(modSessionTimer); modSessionTimer = setTimeout(() => gc.mods.session({ convId: cur?.id || '', cwd: cur?.cwd || '' }), 50); }
 async function runModCommand(c, args) {

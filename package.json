@@ -1,7 +1,7 @@
 {
   "name": "grizzycode",
   "productName": "GrizzyCode",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Desktop AI assistant: chat, code agent, MCP tools, skills, quick entry.",
   "main": "src/main/main.js",
   "build": {
@@ -49,7 +49,8 @@
     "evals": "node evals/run.js",
     "check": "electron scripts/check.js && electron scripts/check-teams.js && electron scripts/ui-check.js",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "postinstall": "node -e \"const f=require('fs');for(const a of ['arm64','x64']){try{f.chmodSync('node_modules/node-pty/prebuilds/darwin-'+a+'/spawn-helper',0o755)}catch{}}\""
   },
   "devDependencies": {
     "electron": "^44.9.3",

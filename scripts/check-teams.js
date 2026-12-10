@@ -1,6 +1,8 @@
 // Run with: npx electron scripts/check-teams.js   (Team map: departments, tagging, instructions, authority, memory, usage, templates;
 // then the whole flow through the real agent loop against a scripted mock Anthropic API)
 const { app } = require('electron');
+// An uncaught error must fail the run: without this Electron stays open and CI hangs.
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.error('FAIL', e); app.exit(1); });
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
