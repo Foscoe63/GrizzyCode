@@ -689,11 +689,11 @@ app.whenReady().then(() => srv.listen(0, async () => {
   }
       // main-conversation runs honour the picked agent: step budget and reasoning effort
       const budget = agents.save({ name: 'Budgeted', instructions: 'Be quick.', steps: 2, effort: 'high' }).agents.find((x) => x.name === 'Budgeted');
-      store.saveSettings({ maxSteps: 40 }); let turns = 0, thinking = null;
+      store.saveSettings({ maxSteps: 40 }); let turns = 0, thinking = null, level = null;
       c = store.newConversation({ mode: 'code', cwd: wa, permissionMode: 'bypassPermissions' }); store.saveConversation(Object.assign(store.getConversation(c.id), { agentId: budget.id }));
-      script = [0, 1, 2, 3, 4].map(() => (b) => { turns++; thinking = thinking || b.thinking; return toolTurn('list_dir', { path: '.' }); });
+      script = [0, 1, 2, 3, 4].map(() => (b) => { turns++; thinking = thinking || b.thinking; level = level || b.output_config?.effort; return toolTurn('list_dir', { path: '.' }); });
       await agent.send(c.id, 'loop', () => {}); agents.remove(budget.id);
-      assert(turns === 2 && thinking?.type === 'enabled', 'real agents: the picked agent\'s step budget caps a run and its effort turns on extended thinking (' + turns + ' turns)');
+      assert(turns === 2 && thinking?.type === 'adaptive' && level === 'high', 'real agents: the picked agent\'s step budget caps a run and its effort turns on extended thinking (' + turns + ' turns)');
       const sv = agents.save({ id: 'reviewer', name: 'Reviewer', effort: 'low', gates: ['findings'], guards: [], steps: 7, report: 'Short.' }); const rvw = sv.agents.find((x) => x.id === 'reviewer'); agents.remove('reviewer');
       assert(rvw.effort === 'low' && rvw.steps === 7 && rvw.gates.length === 1 && rvw.guards.length === 0 && rvw.report === 'Short.' && agents.get('reviewer').steps === 20 && agents.save({ name: 'X', effort: 'bogus', guards: ['nope'] }).agents.find((x) => x.name === 'X').guards.length === 0, 'real agents: effort, steps, rules, checks and report format are saved and reset like the other fields, and bad values are dropped');
       agents.remove(agents.list().find((x) => x.name === 'X').id);
@@ -1161,7 +1161,7 @@ export const register: Register = (on, options) => {
       const prevModel = store.getSettings().model; store.saveSettings({ model: 'claude-sonnet-5-5' });
       script = [think('pondering')]; await agent.send(fc.id, 'think', () => {});
       const b1 = bodies.at(-1);
-      assert(b1.thinking?.type === 'enabled' && b1.thinking.budget_tokens === 24000 && b1.max_tokens > 24000, 'effort: high turns on extended thinking with a budget and enough output tokens');
+      assert(b1.thinking?.type === 'adaptive' && !b1.thinking.budget_tokens && b1.output_config?.effort === 'high' && b1.max_tokens > 24000, 'effort: high turns on adaptive thinking with the effort level and enough output tokens');
       const kept = store.getConversation(fc.id).messages.at(-1).content.find((b) => b.type === 'thinking');
       assert(kept?.thinking === 'pondering' && kept.signature === 'sig123', 'effort: thinking blocks are kept with their signature');
       script = [textTurn('next')]; await agent.send(fc.id, 'again', () => {});

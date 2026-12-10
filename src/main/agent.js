@@ -94,16 +94,21 @@ function summarizer(s, model, convId, mode, signal) {
     return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   };
 }
-// Rate-limit / overload errors wait and retry (up to three times) instead of ending the run, unless "Resume after rate limits" is off.
-const RETRYABLE = /^API (429|503|529)\b|overloaded|rate.?limit/i;
+// Rate limits, overloads, server errors and dropped connections wait and retry (up to three times) instead of ending the
+// run, unless "Resume after rate limits" is off.
 const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
-async function streamRetry(s, cfg, req, onText, signal, say, delays = [20000, 45000, 90000]) {
+async function streamRetry(s, cfg, req, onText, signal, say, delays = [20000, 45000, 90000], briefDelays = [2000, 8000, 20000]) {
   for (let i = 0; ; i++) {
-    try { return repair.normalizeResponse(await llm.stream(cfg, req, onText, signal), req.tools || []); } // names, argument keys and tool calls written as text are repaired here, for every loop
+    let shown = false;
+    const text = (t) => { shown = true; onText(t); };
+    try { return repair.normalizeResponse(await llm.stream(cfg, req, text, signal), req.tools || []); } // names, argument keys and tool calls written as text are repaired here, for every loop
     catch (e) {
-      if (s.autoResume === false || signal.aborted || i >= delays.length || !RETRYABLE.test(e.message)) throw e;
-      say(`Rate limited — retrying in ${Math.round(delays[i] / 1000)}s (attempt ${i + 1} of ${delays.length}).`);
-      await sleep(delays[i], signal); if (signal.aborted) throw e;
+      const kind = llm.retryKind(e);
+      // A brief failure after part of the reply is on screen is not retried: the reply would appear twice.
+      if (s.autoResume === false || signal.aborted || i >= delays.length || !kind || (kind === 'brief' && shown)) throw e;
+      const wait = kind === 'limit' ? delays[i] : briefDelays[i];
+      say(`${kind === 'limit' ? 'Rate limited' : 'The model server failed'} — retrying in ${Math.round(wait / 1000)}s (attempt ${i + 1} of ${delays.length}).`);
+      await sleep(wait, signal); if (signal.aborted) throw e;
     }
   }
 }
