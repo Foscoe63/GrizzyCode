@@ -128,7 +128,7 @@ async function runRemote(name, input, host, cwd, signal) {
       await ok(`cat > ${shq(f)}`, applyEdits(t, list)); return list.length > 1 ? `Edited ${f} on ${host} (${list.length} edits)` : `Edited ${f} on ${host}`;
     }
     case 'grep': return clip((await sshExec(host, `cd ${shq(cwd)} && ((command -v rg >/dev/null && rg -n --max-count 200 -e ${shq(input.pattern)} ${shq(rp(input.path))}) || grep -rnE ${shq(input.pattern)} ${shq(rp(input.path))} | head -200)`, '', signal)).out);
-    case 'bash': { const r = await sshExec(host, `cd ${shq(cwd)} && ${input.command}`, '', signal); return clip(r.out + r.err) + (r.code ? `\n[exit ${r.code}]` : ''); }
+    case 'bash': { const r = await sshExec(host, `cd ${shq(cwd)} && ${input.command}`, '', signal); return clipEnds(r.out + r.err) + (r.code ? `\n[exit ${r.code}]` : ''); }
     default: throw new Error('Unknown tool ' + name);
   }
 }
@@ -272,28 +272,59 @@ function run(name, input, cwd, signal, ssh, ctx = {}) {
   }
 }
 
+// Command output keeps its start and its end: errors and test summaries come last.
+const HEAD = 10000, TAIL = MAX_OUT - HEAD;
+function ends() {
+  let head = '', tail = '', dropped = 0;
+  return {
+    add(d) {
+      let s = String(d);
+      if (head.length < HEAD) { const n = HEAD - head.length; head += s.slice(0, n); s = s.slice(n); }
+      tail += s;
+      if (tail.length > TAIL * 2) { dropped += tail.length - TAIL; tail = tail.slice(-TAIL); }
+    },
+    text() {
+      const cut = dropped + Math.max(0, tail.length - TAIL);
+      return cut ? `${head}\n…[truncated ${cut} chars]…\n${tail.slice(-TAIL)}` : head + tail;
+    },
+  };
+}
+const clipEnds = (s) => { const e = ends(); e.add(s); return e.text(); };
+
 function sh(command, cwd, signal, env = {}) {
   return new Promise((resolve) => {
-    const p = extras.spawnShell(command, cwd, env);
-    let out = '';
-    const add = (d) => { out += d; };
-    p.stdout.on('data', add); p.stderr.on('data', add);
-    const kill = () => { try { p.kill('SIGKILL'); } catch {} };
-    const t = setTimeout(() => { out += '\n[timed out after 120s]'; kill(); }, 120000);
+    // Its own process group, so Stop and the timeout also end what the shell started.
+    const p = extras.spawnShell(command, cwd, env, { detached: true });
+    const out = ends();
+    let done = false, grace = null;
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    p.stdout.on('data', out.add); p.stderr.on('data', out.add);
+    const kill = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch {} } };
+    const t = setTimeout(() => { out.add('\n[timed out after 120s]'); kill(); }, 120000);
     signal?.addEventListener('abort', kill, { once: true });
-    p.on('close', (code) => { clearTimeout(t); resolve(clip(out) + (code ? `\n[exit ${code}]` : '')); });
-    p.on('error', (e) => { clearTimeout(t); resolve('ERROR: ' + e.message); });
+    if (signal?.aborted) kill();
+    const finish = (text) => {
+      if (done) return; done = true;
+      clearTimeout(t); clearTimeout(grace); signal?.removeEventListener('abort', kill);
+      p.stdout.destroy(); p.stderr.destroy();
+      resolve(text);
+    };
+    const result = (code) => finish(out.text() + (code ? `\n[exit ${code}]` : ''));
+    // A process left running in the background keeps the pipes open; do not wait for it.
+    p.on('exit', (code) => { grace = setTimeout(() => result(code), 1000); });
+    p.on('close', result);
+    p.on('error', (e) => finish('ERROR: ' + e.message));
   });
 }
 
 // ---- web_fetch: public http(s) only; resolves DNS and refuses private, loopback and link-local targets (also after redirects) ----
 const dns = require('dns').promises;
 const net = require('net');
-function isPrivateIp(ip) {
-  if (net.isIPv6(ip)) { const l = ip.toLowerCase(); return l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80') || (l.startsWith('::ffff:') && isPrivateIp(l.slice(7))); }
-  const [a, b] = ip.split('.').map(Number);
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-}
+// BlockList also applies the IPv4 rules to IPv4-mapped IPv6 addresses, in whatever form they are written.
+const PRIVATE = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) PRIVATE.addSubnet(a, n, 'ipv4');
+for (const [a, n] of [['::', 96], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) PRIVATE.addSubnet(a, n, 'ipv6');
+const isPrivateIp = (ip) => PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4');
 async function assertPublic(u) {
   if (!/^https?:$/.test(u.protocol)) throw new Error('Only http and https URLs can be fetched.');
   const host = u.hostname.replace(/^\[|\]$/g, '');

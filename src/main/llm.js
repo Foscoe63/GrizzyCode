@@ -6,15 +6,20 @@ const mlx = require('./mlx');
 async function* sse(res) {
   const dec = new TextDecoder();
   let buf = '';
+  const parse = (raw) => {
+    const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+    if (data && data !== '[DONE]') { try { return JSON.parse(data); } catch {} }
+  };
   for await (const chunk of res.body) {
-    buf += dec.decode(chunk, { stream: true });
+    buf = (buf + dec.decode(chunk, { stream: true })).replace(/\r\n/g, '\n'); // servers may end lines with CRLF
     let i;
     while ((i = buf.indexOf('\n\n')) >= 0) {
-      const raw = buf.slice(0, i); buf = buf.slice(i + 2);
-      const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
-      if (data && data !== '[DONE]') { try { yield JSON.parse(data); } catch {} }
+      const ev = parse(buf.slice(0, i)); buf = buf.slice(i + 2);
+      if (ev) yield ev;
     }
   }
+  const last = parse(buf); // a stream may end without the closing blank line
+  if (last) yield last;
 }
 
 async function failIfBad(res) {
@@ -52,19 +57,38 @@ function withCache(system, messages) {
   return { system: blocks.length ? blocks : null, messages: out };
 }
 
-// Reasoning effort per conversation ('off' | 'low' | 'medium' | 'high'). Anthropic: extended thinking with a token budget;
+// Reasoning effort per conversation ('off' | 'low' | 'medium' | 'high'). Anthropic: Claude 4.6 and later take adaptive
+// thinking plus output_config.effort (most of them reject budget_tokens with a 400); older ones take a token budget.
 // OpenAI-style: reasoning_effort for models that accept it. Unsupported models simply run without it.
 const BUDGET = { low: 2048, medium: 8192, high: 24000 };
-const anthropicThinks = (m) => /claude|fable|opus|sonnet|haiku/i.test(m || '') && !/claude-(3|2|instant)|haiku-3|3-5-/i.test(m || '');
-const openaiReasons = (m) => /(^|\/)(o\d|gpt-5)/i.test(m || '');
-const thinkingFor = (s) => (BUDGET[s.effort] && anthropicThinks(s.model) ? { type: 'enabled', budget_tokens: BUDGET[s.effort] } : null);
+const anthropicThinks = (m) => /claude|fable|opus|sonnet|haiku|mythos/i.test(m || '') && !/claude-(3|2|instant)|haiku-3|3-5-/i.test(m || '');
+const anthropicAdaptive = (m) => /(fable|mythos|opus|sonnet|haiku)-([5-9]|4[-.][6-9])(?!\d)/i.test(m || '');
+const openaiReasons = (m) => /(^|\/)(o\d|gpt-[56])/i.test(m || '');
+const thinkingFor = (s) => {
+  if (!BUDGET[s.effort] || !anthropicThinks(s.model)) return null;
+  return anthropicAdaptive(s.model) ? { type: 'adaptive' } : { type: 'enabled', budget_tokens: BUDGET[s.effort] };
+};
+// The request fields the chosen effort adds. Thinking counts against max_tokens, so it is raised to leave room.
+function anthropicEffort(s) {
+  const thinking = thinkingFor(s);
+  if (!thinking) return { max_tokens: s.maxTokens };
+  return { max_tokens: Math.max(s.maxTokens || 0, BUDGET[s.effort] + 2048), thinking, ...(thinking.type === 'adaptive' ? { output_config: { effort: s.effort } } : {}) };
+}
+
+// Which failures are worth another try: 'limit' (wait long), 'brief' (a server hiccup or dropped connection) or ''.
+// A refused connection is not retried: a local server that is not running will not appear by waiting.
+const DROPPED = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT']);
+function retryKind(e) {
+  const m = String(e?.message || '');
+  if (/^API (429|503|529)\b|overloaded|rate.?limit/i.test(m)) return 'limit';
+  if (/^API (500|502|504)\b/.test(m) || DROPPED.has(e?.cause?.code) || m === 'terminated') return 'brief';
+  return '';
+}
 
 async function streamAnthropic(s, { system, messages, tools }, onText, signal) {
   const base = (s.baseUrl || 'https://api.anthropic.com').replace(/\/$/, '');
   const c = withCache(system, messages);
-  const th = thinkingFor(s);
-  const body = { model: s.model, max_tokens: th ? Math.max(s.maxTokens || 0, th.budget_tokens + 2048) : s.maxTokens, ...(c.system ? { system: c.system } : {}), messages: c.messages, stream: true };
-  if (th) body.thinking = th;
+  const body = { model: s.model, ...anthropicEffort(s), ...(c.system ? { system: c.system } : {}), messages: c.messages, stream: true };
   if (tools?.length) body.tools = tools;
   const res = await fetch(base + '/v1/messages', {
     method: 'POST', signal,
@@ -120,7 +144,9 @@ function toOpenAI(system, messages) {
 
 async function streamOpenAI(s, { system, messages, tools }, onText, signal) {
   const base = (s.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const body = { model: s.model, messages: toOpenAI(system, messages), stream: true, stream_options: { include_usage: true }, max_tokens: s.maxTokens };
+  const body = { model: s.model, messages: toOpenAI(system, messages), stream: true, stream_options: { include_usage: true } };
+  // OpenAI's own endpoint rejects max_tokens for reasoning models; other servers may only know max_tokens.
+  body[/^https:\/\/api\.openai\.com\b/i.test(base) ? 'max_completion_tokens' : 'max_tokens'] = s.maxTokens;
   if (BUDGET[s.effort] && openaiReasons(s.model)) body.reasoning_effort = s.effort;
   if (tools?.length) body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
   const res = await fetch(base + '/chat/completions', {
@@ -174,4 +200,4 @@ async function streamMLX(settings, req, onText, signal) {
   return streamOpenAI({ ...settings, baseUrl, model: modelPath, apiKey: '' }, req, onText, signal);
 }
 
-module.exports = { stream, toOpenAI, withCache, thinkingFor, CACHE_BOUNDARY };
+module.exports = { stream, toOpenAI, withCache, thinkingFor, anthropicEffort, retryKind, CACHE_BOUNDARY };
