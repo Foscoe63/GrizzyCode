@@ -294,6 +294,13 @@ function buildTray() {
 function ipc() {
   const h = (n, f) => ipcMain.handle(n, (_e, ...a) => f(...a));
   // Event broadcast helper: forwards ipcMain events to renderer listeners
+  const whisper = require('./whisper');
+  const failed = (e) => ({ error: e.message });
+  h('voice:status', (model) => ({ installed: whisper.installed(model) }));
+  h('voice:allowMic', () => process.platform !== 'darwin' || require('electron').systemPreferences.askForMediaAccess('microphone'));
+  h('voice:download', (model) => whisper.download(model, (p) => { for (const w of wins) if (!w.isDestroyed()) w.webContents.send('voice:progress', p); }).then(() => ({}), failed));
+  h('voice:remove', (model) => whisper.remove(model));
+  h('voice:transcribe', (audio) => { const s = store.getSettings(); return whisper.transcribe(audio, s.whisperModel, s.whisperLanguage).then((text) => ({ text }), failed); });
   h('mlx:status', async () => { const x = require('./mlx'); return { ...(await x.checkMLXAvailability()), models: x.scanModels(), locations: x.locations() }; });
   h('mlx:locations', (patch) => { const x = require('./mlx'); return { locations: patch ? x.setLocations(patch) : x.locations(), models: x.scanModels() }; });
   h('mlx:search', (q) => require('./mlx').searchHub(q).then((models) => ({ models }), (e) => ({ models: [], error: e.message })));

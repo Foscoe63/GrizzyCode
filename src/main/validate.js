@@ -3,10 +3,11 @@ const fs = require('fs');
 const path = require('path');
 
 // Switches must be real booleans: a stray string like "false" would otherwise read as on and quietly turn a safety setting (shell, web, bypass) on.
-const BOOL = new Set(['lspDiagnostics', 'completionChecks', 'runInTray', 'sidebarHidden', 'notifications', 'notifySound', 'capArtifacts', 'capShell', 'capEdit', 'capWeb', 'capComputer', 'capMacApps', 'webhooksEnabled', 'capSkills', 'capAgents', 'memoryEnabled', 'memoryAuto', 'allowBypass', 'autoOpenFiles', 'launchAtLogin', 'keepAwake', 'keepAwakeBattery', 'hardwareAccel', 'devMode', 'dockBounce', 'promptSuggestions', 'autoResume', 'checkUpdates', 'saveRouter', 'saveOutputs', 'saveCompact']);
+const BOOL = new Set(['lspDiagnostics', 'completionChecks', 'runInTray', 'sidebarHidden', 'notifications', 'notifySound', 'capArtifacts', 'capShell', 'capEdit', 'capWeb', 'capComputer', 'capMacApps', 'webhooksEnabled', 'capSkills', 'capAgents', 'memoryEnabled', 'memoryAuto', 'allowBypass', 'autoOpenFiles', 'launchAtLogin', 'keepAwake', 'keepAwakeBattery', 'hardwareAccel', 'devMode', 'dockBounce', 'promptSuggestions', 'autoResume', 'checkUpdates', 'saveRouter', 'saveOutputs', 'saveCompact', 'voiceDictation']);
 const themes = require('./themes');
 const ROLES = ['', 'software', 'design', 'research', 'writing', 'data', 'product', 'education', 'student', 'other'];
-const ENUM = { theme: ['system', 'light', 'dark'], permissionMode: ['default', 'acceptEdits', 'plan', 'bypassPermissions'], provider: ['anthropic', 'openai'] };
+const whisper = require('./whisper');
+const ENUM = { whisperModel: Object.keys(whisper.MODELS), whisperLanguage: whisper.LANGUAGES, theme: ['system', 'light', 'dark'], permissionMode: ['default', 'acceptEdits', 'plan', 'bypassPermissions'], provider: ['anthropic', 'openai'] };
 function cleanSettings(p) {
   const out = {}, bad = [];
   const num = (k, lo, hi) => { const n = Math.round(Number(p[k])); if (Number.isFinite(n)) out[k] = Math.max(lo, Math.min(hi, n)); else bad.push(k); };
