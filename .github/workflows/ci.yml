@@ -2,7 +2,11 @@ name: CI
 on:
   push:
     branches: [main]
+    # Notes and screenshots only. Markdown elsewhere (skills, resources) ships in the app and still runs.
+    paths-ignore: ['*.md', 'docs/**']
   pull_request:
+    # Notes and screenshots only. Markdown elsewhere (skills, resources) ships in the app and still runs.
+    paths-ignore: ['*.md', 'docs/**']
 jobs:
   test:
     runs-on: macos-latest
