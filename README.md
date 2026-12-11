@@ -36,6 +36,7 @@
 | 🖥️ | **Terminal and diffs** | Built-in terminal pane and a Changes pane for your code sessions. |
 | 🧠 | **Memory** | Facts it remembers across conversations. You control them. |
 | 📁 | **Projects** | Group chats under shared instructions and an optional default folder. Closed chats stay listed on the project page. |
+| 🎙️ | **Dictation** | Speak a message with Whisper, running on this Mac. Download a model under Settings → Voice. |
 | 🧪 | **Artifacts** | The model builds dashboards, slide decks, documents, trackers, diagrams and prototypes with its `artifact` tool. Each opens in its own sandboxed window (no network, versioned, exportable) and can use a small `window.cowork` bridge: persistent `db`, `askClaude`, allow-listed MCP tools and scheduled tasks. Eight built-in templates; code blocks from chats are listed too. |
 | 🗂️ | **GrizzyWork** | Non-code task sessions (documents, spreadsheets, slides, research) in a folder you grant or a scratch workspace. Spaces, branch a task, rewind it, a file previewer, separate GrizzyWork memory and plugins, a network allow-list for web tools, policy, export and delete. |
 | ⏰ | **Scheduled tasks** | Run a prompt every N minutes, daily or on weekdays. |
